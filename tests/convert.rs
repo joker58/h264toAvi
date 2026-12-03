@@ -1,9 +1,9 @@
-//! Интеграционные тесты реального транскодинга.
+//! Integration tests for real transcoding.
 //!
-//! Тесты создают короткий MP4 через ffmpeg.exe, затем прогоняют его через
-//! `ConversionRunner` (тот же путь, что использует GUI) и проверяют результат
-//! через ffprobe. Если FFmpeg CLI нет в PATH, тесты аккуратно пропускаются:
-//! для самой программы CLI не нужен, он нужен только тестовой фикстуре.
+//! The tests create a short MP4 with ffmpeg.exe, run it through
+//! `ConversionRunner` (the same path as the GUI) and validate the result with
+//! ffprobe. If the FFmpeg CLI is not on PATH the tests are skipped cleanly:
+//! the application itself needs no CLI, only the test fixture does.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,7 +52,7 @@ fn ffmpeg_available() -> bool {
 
 fn make_fixture() -> Option<Fixture> {
     if !ffmpeg_available() {
-        eprintln!("ffmpeg.exe не найден — интеграционный тест пропущен");
+        eprintln!("ffmpeg.exe not found; skipping integration test");
         return None;
     }
 
@@ -61,9 +61,10 @@ fn make_fixture() -> Option<Fixture> {
         .unwrap_or_default()
         .as_millis();
     let dir = std::env::temp_dir().join(format!("h264-to-avi-test-{}-{stamp}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("не удалось создать temp-каталог");
+    std::fs::create_dir_all(&dir).expect("could not create temp directory");
 
-    // В имени намеренно есть пробел и кириллица — проверяем Windows-пути.
+    // The name intentionally contains a space and Cyrillic characters to test
+    // Windows path handling.
     let input = dir.join("тест видео.mp4");
     let status = Command::new(ffmpeg_path())
         .args([
@@ -93,15 +94,15 @@ fn make_fixture() -> Option<Fixture> {
             input.to_string_lossy().as_ref(),
         ])
         .status()
-        .expect("не удалось запустить ffmpeg.exe");
-    assert!(status.success(), "ffmpeg не смог создать тестовый MP4");
+        .expect("could not start ffmpeg.exe");
+    assert!(status.success(), "ffmpeg failed to create the test MP4");
     Some(Fixture { dir, input })
 }
 
 fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
     let output = fixture.dir.join(match video {
-        VideoCodec::H264 => "результат h264.avi",
-        VideoCodec::Mpeg4 => "результат mpeg4.avi",
+        VideoCodec::H264 => "result h264.avi",
+        VideoCodec::Mpeg4 => "result mpeg4.avi",
     });
 
     let mut runner = ConversionRunner::new().expect("Tokio runtime");
@@ -115,7 +116,7 @@ fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
             limit_bitrate: true,
             copy_video: false,
         })
-        .expect("запуск задания");
+        .expect("starting the job");
 
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut result = None;
@@ -124,7 +125,7 @@ fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
             match event {
                 Event::Finished { output, .. } => result = Some(Ok(output)),
                 Event::Failed(message) => result = Some(Err(message)),
-                Event::Cancelled => result = Some(Err("отменено".to_owned())),
+                Event::Cancelled => result = Some(Err("cancelled".to_owned())),
                 Event::Stage(_) | Event::Progress(_) => {}
             }
         }
@@ -139,8 +140,8 @@ fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
 
     match result {
         Some(Ok(path)) => path,
-        Some(Err(message)) => panic!("конвертация завершилась ошибкой: {message}"),
-        None => panic!("конвертация не завершилась за 60 секунд"),
+        Some(Err(message)) => panic!("conversion failed: {message}"),
+        None => panic!("conversion did not finish within 60 seconds"),
     }
 }
 
@@ -157,10 +158,10 @@ fn decode_check(path: &Path) {
             "-",
         ])
         .output()
-        .expect("не удалось запустить ffmpeg.exe");
+        .expect("could not start ffmpeg.exe");
     assert!(
         output.status.success(),
-        "итоговый AVI не декодируется: {}",
+        "the resulting AVI does not decode: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 }
@@ -179,10 +180,10 @@ fn probe(path: &Path, stream: &str, entry: &str) -> String {
             path.to_string_lossy().as_ref(),
         ])
         .output()
-        .expect("не удалось запустить ffprobe.exe");
+        .expect("could not start ffprobe.exe");
     assert!(
         output.status.success(),
-        "ffprobe завершился с ошибкой: {}",
+        "ffprobe failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -195,31 +196,31 @@ fn h264_mp3_in_avi() {
     };
     let output = convert(&fixture, VideoCodec::H264, AudioCodec::Mp3);
 
-    assert!(output.exists(), "выходной AVI не создан");
+    assert!(output.exists(), "output AVI was not created");
     assert!(
         std::fs::metadata(&output).unwrap().len() > 10_000,
-        "выходной AVI подозрительно мал"
+        "output AVI is suspiciously small"
     );
 
-    // ffprobe, собранный MinGW, не всегда принимает кириллицу в argv.
-    // Сам конвертер с таким путём уже справился (файл создан); для проверки
-    // кодеков копируем результат под ASCII-именем.
+    // MinGW-built ffprobe does not always accept Cyrillic arguments. The
+    // converter itself already handled this path (the file exists), so copy the
+    // result to an ASCII name before checking codecs.
     let ascii = fixture.dir.join("probe_h264.avi");
     std::fs::copy(&output, &ascii).unwrap();
     assert_eq!(
         probe(&ascii, "v:0", "stream=codec_name"),
         "h264",
-        "видеокодек должен быть H.264"
+        "video codec should be H.264"
     );
     assert_eq!(
         probe(&ascii, "a:0", "stream=codec_name"),
         "mp3",
-        "аудиокодек должен быть MP3"
+        "audio codec should be MP3"
     );
     assert_eq!(
         probe(&ascii, "", "format=format_name"),
         "avi",
-        "контейнер должен быть AVI"
+        "container should be AVI"
     );
     decode_check(&ascii);
 }
@@ -231,23 +232,23 @@ fn mpeg4_pcm_in_avi() {
     };
     let output = convert(&fixture, VideoCodec::Mpeg4, AudioCodec::Pcm);
 
-    assert!(output.exists(), "выходной AVI не создан");
+    assert!(output.exists(), "output AVI was not created");
     let ascii = fixture.dir.join("probe_mpeg4.avi");
     std::fs::copy(&output, &ascii).unwrap();
     assert_eq!(
         probe(&ascii, "v:0", "stream=codec_name"),
         "mpeg4",
-        "видеокодек должен быть MPEG-4 Part 2"
+        "video codec should be MPEG-4 Part 2"
     );
     assert_eq!(
         probe(&ascii, "a:0", "stream=codec_name"),
         "pcm_s16le",
-        "аудиокодек должен быть PCM"
+        "audio codec should be PCM"
     );
     assert_eq!(
         probe(&ascii, "", "format=format_name"),
         "avi",
-        "контейнер должен быть AVI"
+        "container should be AVI"
     );
     decode_check(&ascii);
 }

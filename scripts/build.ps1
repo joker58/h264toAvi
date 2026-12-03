@@ -1,21 +1,21 @@
 ﻿<#
 .SYNOPSIS
-    Сборка H.264 → AVI под Windows (MSVC, x86_64).
+    Build H.264 to AVI for Windows (MSVC, x86_64).
 
 .DESCRIPTION
-    Скрипт сам находит Visual Studio/MSVC и Windows SDK, libclang для bindgen
-    и (для динамической сборки) каталог FFmpeg с include/lib/bin.
+    Locates Visual Studio/MSVC and the Windows SDK, libclang for bindgen and
+    (for a dynamic build) the FFmpeg directory with include/lib/bin.
 
 .PARAMETER FfmpegDir
-    Корень prebuilt FFmpeg (внутри должны быть include, lib, bin).
-    По умолчанию берётся $env:FFMPEG_DIR.
+    Prebuilt FFmpeg root (must contain include, lib and bin).
+    Defaults to $env:FFMPEG_DIR.
 
 .PARAMETER Static
-    Статическая линковка FFmpeg через vcpkg (triplet x64-windows-static-md).
-    Требует установленный vcpkg и пакет ffmpeg с x264/mp3lame.
+    Static FFmpeg linking through vcpkg (x64-windows-static-md triplet).
+    Requires vcpkg and the ffmpeg port with x264/mp3lame.
 
 .PARAMETER Package
-    После успешной dynamic-сборки собрать папку dist\H264toAVI-win64.
+    After a successful dynamic build, create dist\H264toAVI-win64.
 
 .EXAMPLE
     .\scripts\build.ps1 -FfmpegDir C:\ffmpeg -Package
@@ -43,7 +43,7 @@ function Find-VsInstall {
         if ($path) { return $path.Trim() }
     }
 
-    # vswhere иногда не видит Preview/portable-установки. Ищем MSVC напрямую.
+    # vswhere sometimes misses Preview/portable installs. Search for MSVC directly.
     $bases = @(
         (Join-Path $env:ProgramFiles 'Microsoft Visual Studio'),
         (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio')
@@ -59,7 +59,7 @@ function Find-VsInstall {
         }
     }
 
-    throw 'Не найдена установка Visual Studio с MSVC x64. Установите Build Tools с компонентом "Desktop development with C++".'
+    throw 'No Visual Studio installation with MSVC x64 was found. Install Build Tools with the "Desktop development with C++" workload.'
 }
 
 function Find-MsvcInclude {
@@ -69,11 +69,11 @@ function Find-MsvcInclude {
         Sort-Object Name -Descending |
         Select-Object -First 1
     if (-not $version) {
-        throw "Не найден MSVC в $tools"
+        throw "MSVC was not found in $tools"
     }
     $include = Join-Path $version.FullName 'include'
     if (-not (Test-Path (Join-Path $include 'stdint.h'))) {
-        throw "Не найден stdint.h в $include"
+        throw "stdint.h was not found in $include"
     }
     return $include
 }
@@ -85,11 +85,11 @@ function Find-SdkInclude {
         Sort-Object Name -Descending |
         Select-Object -First 1
     if (-not $version) {
-        throw "Не найден Windows SDK в $base"
+        throw "Windows SDK was not found in $base"
     }
     foreach ($part in 'ucrt', 'shared', 'um', 'winrt') {
         if (-not (Test-Path (Join-Path $version.FullName $part))) {
-            throw "В Windows SDK отсутствует ${part}: $($version.FullName)"
+            throw "Windows SDK is missing ${part}: $($version.FullName)"
         }
     }
     return $version.FullName
@@ -109,9 +109,9 @@ function Find-LibClang {
         }
     }
     throw @'
-libclang.dll не найден. Установите LLVM:
+libclang.dll was not found. Install LLVM:
   winget install LLVM.LLVM
-или скачайте LLVM с https://releases.llvm.org/ и задайте:
+or download LLVM from https://releases.llvm.org/ and set:
   $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 '@
 }
@@ -123,12 +123,12 @@ function Normalize-FfmpegDir {
     if (Test-Path (Join-Path $resolved 'include')) { return $resolved }
     $parent = Split-Path -Parent $resolved
     if (Test-Path (Join-Path $parent 'include')) { return $parent }
-    throw "В $resolved нет каталога include. Укажите корень FFmpeg (include/lib/bin)."
+    throw "$resolved has no include directory. Point to the FFmpeg root (include/lib/bin)."
 }
 
 $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
 if (-not (Test-Path $cargo)) {
-    throw 'cargo.exe не найден. Установите Rust: https://rustup.rs'
+    throw 'cargo.exe was not found. Install Rust: https://rustup.rs'
 }
 $env:Path = "$(Join-Path $env:USERPROFILE '.cargo\bin');$env:Path"
 
@@ -149,52 +149,52 @@ if (-not $env:BINDGEN_EXTRA_CLANG_ARGS) {
 $buildArgs = @('build', '--release')
 if ($Static) {
     if (-not $env:VCPKG_ROOT) {
-        throw 'Для -Static задайте VCPKG_ROOT и установите ffmpeg:x64-windows-static-md.'
+        throw 'For -Static, set VCPKG_ROOT and install ffmpeg:x64-windows-static-md.'
     }
     $env:VCPKG_DEFAULT_TRIPLET = 'x64-windows-static-md'
-    # ffmpeg-sys-next сам найдёт vcpkg; FFMPEG_DIR не должен перекрывать его.
+    # ffmpeg-sys-next discovers vcpkg itself; FFMPEG_DIR must not override it.
     Remove-Item Env:FFMPEG_DIR -ErrorAction SilentlyContinue
     $buildArgs += @('--features', 'static-ffmpeg')
-    Write-Host 'Режим: static FFmpeg (vcpkg x64-windows-static-md)' -ForegroundColor Cyan
+    Write-Host 'Mode: static FFmpeg (vcpkg x64-windows-static-md)' -ForegroundColor Cyan
 } else {
     $FfmpegDir = Normalize-FfmpegDir $FfmpegDir
     if (-not $FfmpegDir) {
         throw @'
-Не задан каталог FFmpeg. Скачайте shared-сборку и укажите путь:
+FFmpeg directory is not set. Download a shared build and provide the path:
   $env:FFMPEG_DIR = "C:\ffmpeg"
   .\scripts\build.ps1 -Package
 '@
     }
     if (-not (Test-Path (Join-Path $FfmpegDir 'lib'))) {
-        throw "В $FfmpegDir нет lib (нужна shared/dev-сборка FFmpeg)."
+        throw "$FfmpegDir has no lib directory (an FFmpeg shared/dev build is required)."
     }
     $env:FFMPEG_DIR = $FfmpegDir
     $env:Path = "$(Join-Path $FfmpegDir 'bin');$env:Path"
-    Write-Host "Режим: dynamic FFmpeg ($FfmpegDir)" -ForegroundColor Cyan
+    Write-Host "Mode: dynamic FFmpeg ($FfmpegDir)" -ForegroundColor Cyan
 }
 
 Write-Host "MSVC include: $msvcInclude"
 Write-Host "Windows SDK:  $sdkInclude"
 Write-Host "libclang:     $env:LIBCLANG_PATH"
 Write-Host ''
-# Cargo пишет прогресс в stderr. В PowerShell 5.1 при ErrorActionPreference=Stop
-# это может превратиться в NativeCommandError и оборвать скрипт, поэтому на
-# время вызова временно разрешаем non-terminating errors.
+# Cargo writes progress to stderr. In PowerShell 5.1 with ErrorActionPreference=Stop
+# that can become a NativeCommandError and abort the script, so allow
+# non-terminating errors for the duration of the call.
 $savedEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 & $cargo @buildArgs
 $cargoExit = $LASTEXITCODE
 $ErrorActionPreference = $savedEap
-if ($cargoExit -ne 0) { throw "cargo build завершился с кодом $cargoExit" }
+if ($cargoExit -ne 0) { throw "cargo build failed with exit code $cargoExit" }
 
 $exe = Join-Path $root 'target\release\h264-to-avi.exe'
-if (-not (Test-Path $exe)) { throw "Не найден $exe" }
+if (-not (Test-Path $exe)) { throw "$exe was not found" }
 Write-Host ''
-Write-Host "Готово: $exe" -ForegroundColor Green
+Write-Host "Done: $exe" -ForegroundColor Green
 
 if ($Package) {
     if ($Static) {
-        Write-Warning '-Package поддерживает только dynamic-режим: DLL уже встроены в static exe.'
+        Write-Warning '-Package supports dynamic mode only: a static exe already contains the DLLs.'
     } else {
         & (Join-Path $PSScriptRoot 'package.ps1') -FfmpegDir $FfmpegDir
     }

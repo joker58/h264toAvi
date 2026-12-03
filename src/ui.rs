@@ -1,8 +1,8 @@
-//! Графический интерфейс на egui/eframe.
+//! egui/eframe user interface.
 //!
-//! UI-поток никогда не вызывает FFmpeg напрямую: он только ставит задачу в
-//! [`ConversionRunner`] и раз в кадр забирает события из канала. Поэтому
-//! перетаскивание окна и нажатие «Отмена» работают во время кодирования.
+//! The UI thread never calls FFmpeg directly: it only submits jobs to
+//! [`ConversionRunner`] and polls channel events once per frame. Window dragging
+//! and the Cancel button therefore stay responsive during encoding.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,8 +40,8 @@ impl UiState {
     }
 }
 
-/// Состояние приложения. Пути хранятся как `PathBuf` — именно их получают
-/// диалоги и файловые операции; строки нужны только для отображения в TextEdit.
+/// Application state. Paths are kept as `PathBuf` for dialogs and filesystem
+/// operations; strings exist only for display in read-only fields.
 pub struct ConverterApp {
     runner: ConversionRunner,
     input: Option<PathBuf>,
@@ -63,15 +63,15 @@ pub struct ConverterApp {
 }
 
 impl ConverterApp {
-    /// `initial_input` приходит из argv: можно запустить `H264toAVI.exe video.mp4`
-    /// (или открыть файл через ассоциацию) и сразу получить заполненный путь.
+    /// `initial_input` comes from argv: `H264toAVI.exe video.mp4` (or a file
+    /// association) pre-fills the source path.
     pub fn new(cc: &eframe::CreationContext<'_>, initial_input: Option<PathBuf>) -> Self {
         install_windows_font(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
 
         let mut app = Self {
             runner: ConversionRunner::new()
-                .expect("не удалось создать Tokio runtime для фоновой конвертации"),
+                .expect("could not create the Tokio runtime for background conversion"),
             input: None,
             output: None,
             input_text: String::new(),
@@ -82,8 +82,10 @@ impl ConverterApp {
             limit_bitrate: true,
             copy_video: false,
             state: UiState::Idle,
-            status: "Выберите исходный файл".to_owned(),
-            detail: "MP4/MKV с H.264 → AVI (H.264 + MP3). Можно перетащить файл в окно.".to_owned(),
+            status: "Select a source file".to_owned(),
+            detail:
+                "MP4/MKV with H.264 → AVI (H.264 + MP3). You can also drop a file onto the window."
+                    .to_owned(),
             progress: 0.0,
             progress_known: true,
             result: None,
@@ -96,8 +98,8 @@ impl ConverterApp {
         app
     }
 
-    /// Забрать события из фонового потока. Вызывается до отрисовки, чтобы
-    /// текущий кадр уже показывал свежий прогресс.
+    /// Drain events from the background thread before drawing so the current
+    /// frame already shows the latest progress.
     fn pump_events(&mut self, ctx: &egui::Context) {
         for event in self.runner.poll() {
             match event {
@@ -105,7 +107,7 @@ impl ConverterApp {
                     if self.state == UiState::Running {
                         self.status = stage_title(stage).to_owned();
                         self.detail = if stage == Stage::Encoding && self.copy_video {
-                            "Копируем видео без перекодирования, аудио кодируем заново.".to_owned()
+                            "Copying the video stream and re-encoding audio.".to_owned()
                         } else {
                             stage_detail(stage).to_owned()
                         };
@@ -118,9 +120,9 @@ impl ConverterApp {
                 }
                 Event::Finished { output, elapsed } => {
                     self.state = UiState::Done;
-                    self.status = "Готово".to_owned();
+                    self.status = "Done".to_owned();
                     self.detail = format!(
-                        "AVI сохранён: {}\nВремя: {}",
+                        "AVI saved: {}\nElapsed: {}",
                         output.display(),
                         format_duration(elapsed)
                     );
@@ -131,15 +133,16 @@ impl ConverterApp {
                 }
                 Event::Failed(message) => {
                     self.state = UiState::Failed;
-                    self.status = "Ошибка".to_owned();
+                    self.status = "Error".to_owned();
                     self.detail = message;
                     self.progress = 0.0;
                     self.progress_known = true;
                 }
                 Event::Cancelled => {
                     self.state = UiState::Cancelled;
-                    self.status = "Отменено".to_owned();
-                    self.detail = "Конвертация прервана, недописанный файл удалён.".to_owned();
+                    self.status = "Cancelled".to_owned();
+                    self.detail =
+                        "Conversion stopped; the incomplete temporary file was removed.".to_owned();
                     self.progress = 0.0;
                     self.progress_known = true;
                 }
@@ -147,8 +150,8 @@ impl ConverterApp {
         }
 
         if self.runner.is_busy() {
-            // Пока идёт кодирование, egui должен просыпаться, даже если мышь
-            // не двигается. 100 мс достаточно для плавного прогресс-бара.
+            // While encoding, egui must wake up even when the mouse is idle.
+            // 100 ms keeps the progress bar smooth.
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -156,7 +159,7 @@ impl ConverterApp {
     fn apply_progress(&mut self, info: ProgressInfo) {
         self.progress_known = info.percent.is_some();
         if let Some(percent) = info.percent {
-            // 100% показываем только после успешного wait() и rename.
+            // Show 100% only after a successful wait() and rename.
             self.progress = (percent / 100.0).clamp(0.0, 0.995);
         }
 
@@ -167,13 +170,13 @@ impl ConverterApp {
                 format_duration(info.out_time),
                 format_duration(total)
             )),
-            None => parts.push(format!("Обработано: {}", format_duration(info.out_time))),
+            None => parts.push(format!("Processed: {}", format_duration(info.out_time))),
         }
         if let Some(speed) = info.speed {
             parts.push(format!("{speed:.2}×"));
         }
         if let Some(fps) = info.fps {
-            parts.push(format!("{fps:.1} кадр/с"));
+            parts.push(format!("{fps:.1} fps"));
         }
         self.detail = parts.join("  ·  ");
     }
@@ -185,15 +188,15 @@ impl ConverterApp {
         self.input_text = path.display().to_string();
         self.input = Some(path.clone());
 
-        // Предлагаем имя рядом с исходником; пользователь может изменить его
-        // через диалог сохранения.
+        // Suggest an output name next to the source; the user can change it in
+        // the save dialog.
         let suggested = suggested_output(&path);
         self.output_text = suggested.display().to_string();
         self.output = Some(suggested);
 
         self.state = UiState::Idle;
-        self.status = "Файл выбран".to_owned();
-        self.detail = "Проверьте имя выходного файла и нажмите «Конвертировать».".to_owned();
+        self.status = "File selected".to_owned();
+        self.detail = "Review the output name and click Convert.".to_owned();
         self.progress = 0.0;
         self.progress_known = true;
         self.result = None;
@@ -209,8 +212,8 @@ impl ConverterApp {
         self.output = Some(path);
         if self.state.is_terminal() {
             self.state = UiState::Idle;
-            self.status = "Готово к конвертации".to_owned();
-            self.detail = "Нажмите «Конвертировать», чтобы начать.".to_owned();
+            self.status = "Ready to convert".to_owned();
+            self.detail = "Click Convert to start.".to_owned();
             self.progress = 0.0;
             self.progress_known = true;
             self.result = None;
@@ -220,12 +223,12 @@ impl ConverterApp {
 
     fn pick_input(&mut self) {
         let mut dialog = FileDialog::new()
-            .set_title("Выберите исходное видео (H.264)")
+            .set_title("Select a source video (H.264)")
             .add_filter(
-                "Видео H.264",
+                "H.264 video",
                 &["mp4", "mkv", "mov", "m4v", "h264", "264", "ts", "m2ts"],
             )
-            .add_filter("Все файлы", &["*"]);
+            .add_filter("All files", &["*"]);
         if let Some(dir) = self
             .input
             .as_ref()
@@ -246,8 +249,8 @@ impl ConverterApp {
             .or_else(|| self.input.as_ref().map(|path| suggested_output(path)));
 
         let mut dialog = FileDialog::new()
-            .set_title("Сохранить AVI как…")
-            .add_filter("AVI видео", &["avi"]);
+            .set_title("Save AVI as…")
+            .add_filter("AVI video", &["avi"]);
 
         if let Some(path) = suggestion.as_ref() {
             if let Some(parent) = path.parent().filter(|path| path.is_dir()) {
@@ -266,8 +269,8 @@ impl ConverterApp {
     fn start_conversion(&mut self) {
         let (Some(input), Some(output)) = (self.input.clone(), self.output.clone()) else {
             self.state = UiState::Failed;
-            self.status = "Ошибка".to_owned();
-            self.detail = "Сначала выберите исходный файл и место сохранения.".to_owned();
+            self.status = "Error".to_owned();
+            self.detail = "Select a source file and an output location first.".to_owned();
             return;
         };
 
@@ -284,8 +287,8 @@ impl ConverterApp {
         match self.runner.start(job) {
             Ok(()) => {
                 self.state = UiState::Running;
-                self.status = "Анализ файла…".to_owned();
-                self.detail = "FFmpeg проверяет контейнер и дорожки.".to_owned();
+                self.status = "Analyzing file…".to_owned();
+                self.detail = "FFmpeg is checking the container and streams.".to_owned();
                 self.progress = 0.0;
                 self.progress_known = true;
                 self.result = None;
@@ -293,13 +296,13 @@ impl ConverterApp {
             }
             Err(error) => {
                 self.state = UiState::Failed;
-                self.status = "Ошибка".to_owned();
+                self.status = "Error".to_owned();
                 self.detail = error.to_string();
             }
         }
     }
 
-    /// Общие элементы выбора файла: подпись, поле и кнопка.
+    /// Shared file row: label, read-only path field and a button.
     fn path_row(
         ui: &mut egui::Ui,
         label: &str,
@@ -338,7 +341,7 @@ impl ConverterApp {
                         .color(Color32::from_rgb(240, 242, 245)),
                 );
                 ui.label(
-                    RichText::new("Перекодирование видео для старых плееров и техники")
+                    RichText::new("Video transcoding for older players and devices")
                         .size(13.0)
                         .color(MUTED),
                 );
@@ -351,10 +354,10 @@ impl ConverterApp {
         let busy = self.runner.is_busy();
         if Self::path_row(
             ui,
-            "Исходный файл",
+            "Source file",
             &mut self.input_text,
-            "Файл не выбран",
-            "Выбрать файл…",
+            "No file selected",
+            "Choose file…",
             !busy,
         ) {
             self.pick_input();
@@ -363,10 +366,10 @@ impl ConverterApp {
         ui.add_space(4.0);
         if Self::path_row(
             ui,
-            "Сохранить как",
+            "Save as",
             &mut self.output_text,
-            "Место сохранения не выбрано",
-            "Выбрать место…",
+            "No output location selected",
+            "Choose location…",
             !busy,
         ) {
             self.pick_output();
@@ -374,7 +377,7 @@ impl ConverterApp {
 
         ui.label(
             RichText::new(
-                "Поддерживаются MP4, MKV, MOV, M4V, H.264, TS. Можно перетащить файл в окно.",
+                "Supported: MP4, MKV, MOV, M4V, H.264, TS. You can drag a file onto this window.",
             )
             .size(12.0)
             .color(MUTED),
@@ -387,7 +390,7 @@ impl ConverterApp {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.copy_video, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Видеокодек").strong());
+                        ui.label(RichText::new("Video codec").strong());
                         egui::ComboBox::from_id_salt("video_codec")
                             .width(195.0)
                             .selected_text(self.video.label())
@@ -409,7 +412,7 @@ impl ConverterApp {
                 ui.add_space(12.0);
 
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Аудиокодек").strong());
+                    ui.label(RichText::new("Audio codec").strong());
                     egui::ComboBox::from_id_salt("audio_codec")
                         .width(180.0)
                         .selected_text(self.audio.label())
@@ -431,7 +434,7 @@ impl ConverterApp {
 
                 ui.add_enabled_ui(!self.copy_video, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Качество").strong());
+                        ui.label(RichText::new("Quality").strong());
                         egui::ComboBox::from_id_salt("quality_profile")
                             .width(195.0)
                             .selected_text(self.quality.label())
@@ -455,17 +458,17 @@ impl ConverterApp {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.copy_video, |ui| {
-                    ui.checkbox(&mut self.limit_bitrate, "Ограничивать битрейт по исходнику")
+                    ui.checkbox(&mut self.limit_bitrate, "Limit bitrate to source")
                         .on_hover_text(
-                            "maxrate = битрейт видеодорожки исходника × 1,1. \
-                         Если метаданные не содержат битрейт, он оценивается по размеру файла.",
+                            "maxrate = source video bitrate × 1.1. \
+                         If the metadata has no bitrate, it is estimated from the file size.",
                         );
                 });
                 ui.add_space(10.0);
-                ui.checkbox(&mut self.copy_video, "Копировать видео без перекодирования")
+                ui.checkbox(&mut self.copy_video, "Copy video without re-encoding")
                     .on_hover_text(
-                        "Видео не декодируется и не кодируется заново: размер будет близок \
-                     к исходнику. H.264 в AVI и OpenDML могут не открыться в старом плеере.",
+                        "The video is not decoded or re-encoded, so the size stays close \
+                     to the source. H.264 in AVI and OpenDML may not open in older players.",
                     );
             });
 
@@ -473,8 +476,8 @@ impl ConverterApp {
             if self.copy_video {
                 ui.label(
                     RichText::new(
-                        "⚠ Режим копирования: видео не перекодируется; старый плеер может \
-                         не открыть H.264 в AVI. Качество и лимит битрейта не применяются.",
+                        "⚠ Copy mode: the video is not re-encoded and an older player may \
+                         not open H.264 in AVI. Quality and bitrate limits do not apply.",
                     )
                     .size(12.0)
                     .color(ACCENT),
@@ -500,10 +503,10 @@ impl ConverterApp {
                     ui.label(RichText::new("AVI").strong().color(ACCENT));
                     ui.label(
                         RichText::new(
-                            "— устаревший контейнер. H.264 в AVI требует FourCC H264 и \
-                             может не открыться в старом плеере; тогда выберите MPEG-4 Part 2. \
-                             AVI также ограничен по размеру/индексации (OpenDML), а субтитры \
-                             и дополнительные дорожки в этот файл не переносятся.",
+                            "— a legacy container. H.264 in AVI requires the H264 FourCC and \
+                             may not open in older players; use MPEG-4 Part 2 instead. AVI is \
+                             also limited by size/indexing (OpenDML), and subtitles or extra \
+                             tracks are not carried into this file.",
                         )
                         .size(12.0)
                         .color(Color32::from_rgb(228, 205, 160)),
@@ -550,7 +553,7 @@ impl ConverterApp {
         bar = if self.progress_known {
             bar.show_percentage()
         } else {
-            bar.text("Кодирование…").animate(busy)
+            bar.text("Encoding…").animate(busy)
         };
         ui.add(bar);
 
@@ -571,34 +574,33 @@ impl ConverterApp {
         let can_start = !busy && self.input.is_some() && self.output.is_some();
 
         ui.horizontal(|ui| {
-            let button =
-                egui::Button::new(RichText::new("Конвертировать").strong().color(ACCENT_DARK))
-                    .fill(ACCENT)
-                    .min_size(egui::vec2(190.0, 38.0))
-                    .corner_radius(egui::CornerRadius::same(7));
+            let button = egui::Button::new(RichText::new("Convert").strong().color(ACCENT_DARK))
+                .fill(ACCENT)
+                .min_size(egui::vec2(190.0, 38.0))
+                .corner_radius(egui::CornerRadius::same(7));
 
             let start_button = ui.add_enabled(can_start, button);
-            if start_button.on_hover_text("Ctrl+Enter или F5").clicked() {
+            if start_button.on_hover_text("Ctrl+Enter or F5").clicked() {
                 self.start_conversion();
             }
 
             if busy {
                 if ui
                     .add(
-                        egui::Button::new("Отмена")
+                        egui::Button::new("Cancel")
                             .min_size(egui::vec2(110.0, 38.0))
                             .corner_radius(egui::CornerRadius::same(7)),
                     )
                     .clicked()
                 {
                     self.runner.cancel();
-                    self.status = "Отмена…".to_owned();
-                    self.detail = "Останавливаем FFmpeg и удаляем недописанный файл.".to_owned();
+                    self.status = "Cancelling…".to_owned();
+                    self.detail = "Stopping FFmpeg and removing the incomplete file.".to_owned();
                 }
             } else if self.state == UiState::Done
                 && ui
                     .add(
-                        egui::Button::new("Открыть папку")
+                        egui::Button::new("Open folder")
                             .min_size(egui::vec2(140.0, 38.0))
                             .corner_radius(egui::CornerRadius::same(7)),
                     )
@@ -637,7 +639,7 @@ impl eframe::App for ConverterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_events(ctx);
 
-        // Drag-and-drop: удобно, но не мешает работе во время конвертации.
+        // Drag-and-drop is convenient but must not interfere with a running job.
         if !self.runner.is_busy()
             && let Some(path) = ctx.input(|input| {
                 input
@@ -650,7 +652,7 @@ impl eframe::App for ConverterApp {
             self.set_input(path);
         }
 
-        // Горячие клавиши: Ctrl+Enter — старт, Esc — отмена.
+        // Shortcuts: Ctrl+Enter starts, Esc cancels.
         let start_shortcut = ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)
                 || input.consume_key(egui::Modifiers::NONE, egui::Key::F5)
@@ -661,8 +663,8 @@ impl eframe::App for ConverterApp {
         }
         if self.runner.is_busy() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.runner.cancel();
-            self.status = "Отмена…".to_owned();
-            self.detail = "Останавливаем FFmpeg и удаляем недописанный файл.".to_owned();
+            self.status = "Cancelling…".to_owned();
+            self.detail = "Stopping FFmpeg and removing the incomplete file.".to_owned();
         }
 
         egui::CentralPanel::default()
@@ -688,25 +690,25 @@ impl eframe::App for ConverterApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Закрытие окна во время конвертации = отмена. shutdown() не даёт
-        // процессу «зависнуть» из-за FFmpeg-потоков.
+        // Closing the window during a job means cancellation. shutdown() keeps
+        // the process from hanging on FFmpeg worker threads.
         self.runner.shutdown();
     }
 }
 
 fn stage_title(stage: Stage) -> &'static str {
     match stage {
-        Stage::Analyzing => "Анализ файла…",
-        Stage::Encoding => "Конвертация…",
-        Stage::Finalizing => "Финализация…",
+        Stage::Analyzing => "Analyzing file…",
+        Stage::Encoding => "Converting…",
+        Stage::Finalizing => "Finalizing…",
     }
 }
 
 fn stage_detail(stage: Stage) -> &'static str {
     match stage {
-        Stage::Analyzing => "FFmpeg проверяет контейнер и дорожки.",
-        Stage::Encoding => "Перекодируем видео и аудио. GUI остаётся отзывчивым.",
-        Stage::Finalizing => "Дописываем индекс AVI и переносим готовый файл.",
+        Stage::Analyzing => "FFmpeg is checking the container and streams.",
+        Stage::Encoding => "Re-encoding video and audio. The UI stays responsive.",
+        Stage::Finalizing => "Writing the AVI index and moving the completed file.",
     }
 }
 
@@ -745,13 +747,13 @@ fn format_duration(duration: Duration) -> String {
 
 fn open_in_explorer(path: &Path) {
     if let Some(parent) = path.parent() {
-        // explorer.exe не показывает консоль, отдельный cmd не нужен.
+        // explorer.exe does not open a console, so no cmd wrapper is needed.
         let _ = Command::new("explorer.exe").arg(parent).spawn();
     }
 }
 
-/// egui по умолчанию содержит шрифт с кириллицей, но системный Segoe UI
-/// выглядит на Windows-native и гарантированно покрывает русский язык.
+/// egui ships a usable default font, but Windows-native Segoe UI looks better
+/// and has broad Unicode coverage.
 fn install_windows_font(ctx: &egui::Context) {
     let windir = std::env::var_os("WINDIR")
         .map(PathBuf::from)
@@ -778,8 +780,8 @@ fn install_windows_font(ctx: &egui::Context) {
 }
 
 fn configure_style(ctx: &egui::Context) {
-    // Без этого egui выбирает светлую тему по настройке Windows, и часть
-    // виджетов (кнопки, поля, progress bar) остаётся светлой на тёмном фоне.
+    // Without this, egui follows the Windows light theme and some widgets
+    // (buttons, fields, progress bar) stay light on the dark background.
     ctx.set_theme(egui::ThemePreference::Dark);
 
     let mut style = (*ctx.style()).clone();

@@ -1,72 +1,72 @@
-//! Ошибки приложения.
+//! Application errors.
 //!
-//! Отдельный модуль нужен, чтобы `converter` не зависел от egui, а UI получал
-//! уже готовое человекочитаемое сообщение. Все варианты `Send + Sync`, поэтому
-//! ошибку можно передавать из фонового потока в UI через канал.
+//! This module keeps `converter` independent of egui and gives the UI a ready
+//! human-readable message. Every variant is `Send + Sync`, so errors can cross
+//! the background-thread channel safely.
 
 use std::error::Error;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-/// Все ошибки, которые может показать приложение.
+/// Every error the application can display.
 #[derive(Debug)]
 pub enum AppError {
-    /// Пользователь выбрал несуществующий файл (например, файл удалили после диалога).
+    /// The selected input does not exist (for example, it was removed after the dialog).
     InputNotFound(PathBuf),
 
-    /// Не удалось прочитать метаданные входного файла.
+    /// Input metadata could not be read.
     InputRead { path: PathBuf, source: io::Error },
 
-    /// Расширение не входит в список поддерживаемых контейнеров.
+    /// The extension is not one of the supported containers.
     UnsupportedInputExtension {
         path: PathBuf,
         supported: &'static str,
     },
 
-    /// Выходной файл должен иметь расширение `.avi`.
+    /// The output file must use the `.avi` extension.
     OutputMustBeAvi(PathBuf),
 
-    /// Нельзя перезаписывать исходник результатом.
+    /// The source and destination point to the same file.
     SameInputOutput(PathBuf),
 
-    /// Папки для сохранения не существует (её могли удалить после диалога).
+    /// The destination directory does not exist.
     OutputDirectoryMissing(PathBuf),
 
-    /// Путь невозможно передать в FFmpeg как UTF-8.
+    /// The path cannot be passed to FFmpeg as UTF-8.
     NonUtf8Path(PathBuf),
 
-    /// Во входном файле нет видеодорожки.
+    /// The input has no video stream.
     NoVideoStream(PathBuf),
 
-    /// Режим copy поддерживает только H.264 и MPEG-4 Part 2.
+    /// Stream copy supports only H.264 and MPEG-4 Part 2.
     CopyUnsupported { codec: String },
 
-    /// В конкретной сборке FFmpeg отсутствует нужный энкодер.
+    /// The linked FFmpeg build has no required encoder.
     EncoderUnavailable(&'static str),
 
-    /// Любая ошибка libav*/ez-ffmpeg с указанием этапа.
+    /// Any libav*/ez-ffmpeg error with the pipeline stage attached.
     Ffmpeg {
         stage: &'static str,
         details: String,
     },
 
-    /// Ошибка файловой системы (создание/удаление/переименование).
+    /// A filesystem error (create/remove/rename).
     Io {
         action: &'static str,
         path: PathBuf,
         source: io::Error,
     },
 
-    /// Пользователь нажал «Отмена» или закрыл окно во время работы.
+    /// The user pressed Cancel or closed the window while a job was running.
     Cancelled,
 
-    /// Непредвиденная внутренняя ошибка (например, паника рабочего потока).
+    /// An unexpected internal error (for example, a worker-thread panic).
     Internal(String),
 }
 
 impl AppError {
-    /// Удобно для UI: отмену не нужно рисовать красным как сбой.
+    /// Cancellation is shown neutrally in the UI, not as a red failure.
     pub fn is_cancelled(&self) -> bool {
         matches!(self, Self::Cancelled)
     }
@@ -76,61 +76,61 @@ impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InputNotFound(path) => {
-                write!(f, "Файл не найден: {}", path.display())
+                write!(f, "File not found: {}", path.display())
             }
             Self::InputRead { path, source } => {
-                write!(f, "Не удалось прочитать «{}»: {source}", path.display())
+                write!(f, "Could not read \"{}\": {source}", path.display())
             }
             Self::UnsupportedInputExtension { path, supported } => write!(
                 f,
-                "Неподдерживаемое расширение «{}». Поддерживаются: {supported}",
+                "Unsupported extension \"{}\". Supported: {supported}",
                 path.extension()
                     .and_then(|e| e.to_str())
-                    .unwrap_or("<без расширения>")
+                    .unwrap_or("<no extension>")
             ),
             Self::OutputMustBeAvi(path) => {
                 write!(
                     f,
-                    "Выходной файл должен иметь расширение .avi: {}",
+                    "The output file must use the .avi extension: {}",
                     path.display()
                 )
             }
             Self::SameInputOutput(path) => write!(
                 f,
-                "Исходный и выходной файлы совпадают. Выберите другое имя: {}",
+                "The input and output files are the same. Choose another name: {}",
                 path.display()
             ),
             Self::OutputDirectoryMissing(path) => {
-                write!(f, "Папка для сохранения не существует: {}", path.display())
+                write!(f, "The output directory does not exist: {}", path.display())
             }
             Self::NonUtf8Path(path) => write!(
                 f,
-                "Путь содержит символы, которые нельзя передать в FFmpeg: {}",
+                "The path contains characters that cannot be passed to FFmpeg: {}",
                 path.display()
             ),
             Self::NoVideoStream(path) => {
-                write!(f, "Во входном файле нет видеодорожки: {}", path.display())
+                write!(f, "The input has no video stream: {}", path.display())
             }
             Self::CopyUnsupported { codec } => write!(
                 f,
-                "Копирование видео поддерживается только для H.264 и MPEG-4 Part 2. \
-                 Во входном файле кодек «{codec}» — выберите перекодирование."
+                "Video stream copy is supported only for H.264 and MPEG-4 Part 2. \
+                 The input codec is \"{codec}\"; choose re-encoding instead."
             ),
             Self::EncoderUnavailable(name) => write!(
                 f,
-                "В этой сборке FFmpeg отсутствует кодировщик «{name}». \
-                 Нужна сборка с libx264 и libmp3lame (например, full build)."
+                "This FFmpeg build has no \"{name}\" encoder. \
+                 A build with libx264 and libmp3lame is required (for example, a full build)."
             ),
             Self::Ffmpeg { stage, details } => {
-                write!(f, "FFmpeg, этап «{stage}»: {details}")
+                write!(f, "FFmpeg error during \"{stage}\": {details}")
             }
             Self::Io {
                 action,
                 path,
                 source,
-            } => write!(f, "{action} «{}»: {source}", path.display()),
-            Self::Cancelled => f.write_str("Конвертация отменена пользователем"),
-            Self::Internal(message) => write!(f, "Внутренняя ошибка: {message}"),
+            } => write!(f, "{action} \"{}\": {source}", path.display()),
+            Self::Cancelled => f.write_str("Conversion cancelled by the user"),
+            Self::Internal(message) => write!(f, "Internal error: {message}"),
         }
     }
 }

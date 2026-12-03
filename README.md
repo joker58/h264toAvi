@@ -1,179 +1,203 @@
 # H.264 → AVI
 
-Небольшое Windows-приложение на Rust: выбирает видео (MP4/MKV/MOV и др.),
-перекодирует его в **AVI** и показывает прогресс. GUI — `egui/eframe`,
-медиадвижок — `ez-ffmpeg` (безопасная обёртка над libav*), диалоги — `rfd`,
-фоновая задача — Tokio.
+![H.264 to AVI converter](docs/screenshot.png)
 
-![Скриншот приложения](docs/screenshot.png)
+A native Windows desktop application that transcodes H.264 video from
+MP4/MKV/MOV/TS into the legacy AVI container. Built with **Rust**, **egui/eframe**,
+**rfd** and **ez-ffmpeg**, with a responsive GUI, typed FFmpeg progress, safe
+cancellation and a portable single-folder distribution.
 
-## Что умеет
+The UI and documentation are primarily English. A Russian translation of this
+document is available in [README.ru.md](README.ru.md).
 
-- Выбор исходного файла и места сохранения через нативные диалоги Windows.
-- Перетаскивание файла в окно; можно также открыть файл аргументом:
-  `H264toAVI.exe "D:\video.mp4"`.
-- Горячие клавиши: `Ctrl+Enter`/`F5` — старт, `Esc` — отмена.
-- Видео: **H.264 (libx264)** или **MPEG-4 Part 2 (mpeg4)**.
-- Качество: **Компактно (CRF 26)**, **Баланс (CRF 23)** или **Высокое (CRF 20)**.
-- **Ограничение битрейта по исходнику** (`maxrate = исходный видеобитрейт × 1,1`)
-  включено по умолчанию — чтобы AVI не раздувался в несколько раз.
-- **Копирование видео без перекодирования**: размер близок к исходнику, но
-  H.264 в AVI может не открыться в старом плеере.
-- Аудио: **MP3 (libmp3lame, 192 кбит/с)** или **PCM 16-bit**.
-- Всегда стерео 48 кГц — предсказуемая совместимость с AVI и старыми плеерами.
-- Прогресс в процентах, позиция/длительность, скорость и fps (если FFmpeg их знает).
-- Отмена: останавливает FFmpeg и удаляет недописанный временный файл.
-- Ошибки на русском: нет файла, нет видеодорожки, нет кодека, ошибка FFmpeg,
-  проблемы с папкой/переименованием.
-- GUI не блокируется: транскодинг идёт в `tokio::task::spawn_blocking`,
-  события прогресса — через `std::sync::mpsc`.
+## Description
 
-> AVI — устаревший контейнер. H.264 в AVI формально не является стандартом:
-> файл может не открыться в старом плеере. В этом случае выберите MPEG-4 Part 2.
+AVI is still required by some TVs, car head units, industrial systems and old
+media players, even though modern devices prefer MP4 or MKV. This project gives
+those devices a practical bridge: choose a source file, choose an output path,
+and let FFmpeg re-encode the video and audio into AVI-compatible streams.
 
-### Почему ez-ffmpeg
+The application deliberately does more than rename a container. H.264 inside AVI
+is non-standard and needs an explicit `H264` FourCC, while AAC audio is poorly
+supported by AVI players. The converter therefore offers:
 
-`ez-ffmpeg` даёт безопасный Rust-API к тому же libav*-конвейеру, который
-использует FFmpeg CLI: `FfmpegContext::builder()` → `Output` → `FfmpegScheduler`.
-Это позволяет:
+- **H.264 (libx264)** with an AVI-compatible FourCC and no B-frames, or
+  **MPEG-4 Part 2** for maximum compatibility with old hardware;
+- **MP3** or **PCM** audio, always stereo 48 kHz;
+- three quality profiles, an optional source-bitrate cap, and an optional
+  **video stream copy** mode that avoids re-encoding entirely;
+- a temporary-file workflow so an existing output is never damaged by a failed
+  or cancelled job.
 
-- не писать `unsafe` и не парсить stdout консольного `ffmpeg.exe`;
-- получать типизированный прогресс через `ProgressHandle` (`out_time`, `speed`,
-  `fps`) вместо хрупкого разбора строк;
-- останавливать задачу через `abort()` и освобождать ресурсы детерминированно;
-- работать на Windows с динамической или статической линковкой libav*.
+The GUI never calls FFmpeg on the UI thread and never parses FFmpeg stdout. Jobs
+run in `tokio::task::spawn_blocking`, progress is read from ez-ffmpeg's typed
+`ProgressHandle`, and events travel to the UI through `std::sync::mpsc`.
 
-Цена — приложению нужны именно **библиотеки FFmpeg** (DLL/`.lib`), а не только
-`ffmpeg.exe`. Готовая папка `dist/H264toAVI-win64` уже содержит нужные DLL.
+## Features
 
-### Окружение сборки
+- Native Windows file dialogs (`rfd`) and drag-and-drop.
+- Source formats: MP4, MKV, MOV, M4V, H.264, TS, M2TS.
+- Video: H.264 (libx264) or MPEG-4 Part 2 (mpeg4).
+- Audio: MP3 (192 kbps) or PCM 16-bit, stereo 48 kHz.
+- Quality profiles:
+  - **Compact** — CRF 26 / MPEG-4 `q:v 6`
+  - **Balanced** — CRF 23 / MPEG-4 `q:v 4` (default)
+  - **High quality** — CRF 20 / MPEG-4 `q:v 3`
+- **Bitrate cap**: `maxrate = source video bitrate × 1.1`, with `bufsize = 2 × maxrate`.
+  If the container reports no bitrate, it is estimated from file size and duration.
+- **Copy video without re-encoding**: the stream is packet-copied, `h264_mp4toannexb`
+  is applied for MP4/MKV/MOV sources, and audio is still converted to MP3/PCM.
+- Live percentage, media time, speed and fps (when available).
+- Cancel with the button or `Esc`; the incomplete temporary file is deleted.
+- Start with `Ctrl+Enter` or `F5`.
+- CLI convenience: `H264toAVI.exe "D:\video.mp4"` pre-fills the source.
+- Clear English errors for missing files, unsupported formats, missing encoders,
+  copy-mode incompatibilities and filesystem failures.
 
-- Windows Server 2022 (x64), Rust 1.100.1 (MSVC), Visual Studio 2022 Preview.
-- FFmpeg 9.1 full shared (gyan.dev), libx264 + libmp3lame.
-- Готовый exe: `dist/H264toAVI-win64/H264toAVI.exe` (SHA-256 в
-  `SHA256SUMS.txt`), рядом 7 DLL FFmpeg.
-- Профили качества, лимит по исходнику и режим copy собраны в версии 0.2.0.
+> H.264 in AVI is not an official standard. The app applies compatibility
+> workarounds, but very old players may still refuse the result. MPEG-4 Part 2
+> is the safer choice for such devices.
 
-> В Git-репозитории хранится только исходный код и документация. Папка `dist/`
-> не коммитится: `avcodec-63.dll` и `avfilter-12.dll` больше 100 МБ, а GitHub
-> не принимает такие файлы без Git LFS. Готовый exe собирается локально через
-> `scripts/build.ps1 -Package`; для распространения используйте GitHub Releases
-> с zip-архивом, а не обычный git-коммит.
+## Download
 
-## Структура проекта
+The portable Windows x64 build is published on GitHub Releases:
 
+**https://github.com/joker58/h264toAvi/releases/latest**
+
+The archive contains:
+
+- `H264toAVI.exe`
+- all seven required FFmpeg DLLs
+- README, FFmpeg license and third-party notices
+- SHA-256 manifest
+
+Unpack the archive **as a whole** and run `H264toAVI-win64\H264toAVI.exe`.
+Do not move the executable away from its DLLs.
+
+> The source repository does not contain `dist/`: `avcodec-63.dll` and
+> `avfilter-12.dll` exceed GitHub's 100 MB per-file limit. The release archive
+> is the supported binary distribution.
+
+## Quick start
+
+1. Download and unpack the portable archive.
+2. Run `H264toAVI.exe`.
+3. Choose the source video.
+4. Choose the output `.avi` path.
+5. Leave **Balanced** and **Limit bitrate to source** enabled for a predictable
+   output size, or disable the cap to prioritize quality.
+6. Click **Convert**.
+
+For the smallest file at a given quality, use **Compact** and keep the bitrate
+cap enabled. For a file close to the source size, enable
+**Copy video without re-encoding** and accept the compatibility trade-off.
+
+## Quality and bitrate control
+
+The default profile is **Balanced (CRF 23)**. CRF is a quality target, not a
+size target, so the optional cap prevents the encoder from spending far more
+bits than the source:
+
+```text
+maxrate = source_video_bitrate × 1.1
+bufsize = maxrate × 2
 ```
-.
-├─ Cargo.toml
-├─ src/
-│  ├─ main.rs       — запуск eframe, иконка, windows_subsystem
-│  ├─ lib.rs        — экспорт модулей для тестов
-│  ├─ ui.rs         — интерфейс egui, диалоги, отображение прогресса
-│  ├─ converter.rs  — ez-ffmpeg, кодеки, прогресс, отмена, временный файл
-│  └─ error.rs      — AppError и русские сообщения
-├─ tests/convert.rs — реальные тесты H.264/MP3 и MPEG-4/PCM в AVI
-├─ scripts/
-│  ├─ build.ps1     — сборка с автоопределением MSVC/SDK/libclang
-│  └─ package.ps1   — переносимая папка dist/H264toAVI-win64
-├─ dist/            — готовый exe с DLL FFmpeg (после упаковки)
-└─ docs/            — скриншот
+
+If `AVCodecContext` has no video bitrate, the app estimates it as:
+
+```text
+(file_size_bits / duration_seconds − approximate_audio_bitrate)
 ```
 
-### Как устроена фоновая задача
+The cap is applied with FFmpeg encoder options (`maxrate` and `bufsize`) and is
+ignored automatically in stream-copy mode.
 
-```
+## Stream copy mode
+
+Copy mode is available for H.264 and MPEG-4 Part 2 sources:
+
+| Source | FourCC | Bitstream filter |
+|---|---|---|
+| H.264 in MP4/MKV/MOV | `H264` | `h264_mp4toannexb` |
+| H.264 in TS or raw `.h264` | `H264` | none |
+| MPEG-4 Part 2 | `XVID` | none |
+
+Audio is always re-encoded to MP3 or PCM, because AVI players generally cannot
+handle AAC/Opus audio. Video quality, CRF and bitrate-limit controls are disabled
+while copy mode is active.
+
+## Architecture
+
+```text
 UI (egui) ── Job ──> ConversionRunner::start()
                          │
-                         └─ tokio runtime ── spawn_blocking(run_job)
+                         └─ Tokio runtime ── spawn_blocking(run_job)
                                                     │
                               ez-ffmpeg: FfmpegContext::builder()
                                   .input(path)
                                   .output(Output ... avi ...)
                                   .build()?.start()?
                                                     │
-                              ProgressHandle::snapshot() каждые ~100 мс
+                              ProgressHandle::snapshot() every ~100 ms
                                                     │
                               std::sync::mpsc::Sender<Event> ──> UI
 ```
 
-Отмена реализована через `Arc<AtomicBool>`: UI выставляет флаг, фоновый цикл
-видит его максимум через ~100 мс, вызывает `scheduler.abort()` и удаляет
-временный `.part`-файл. Результат сначала пишется в скрытый временный файл
-рядом с целевым, и только после успешного завершения переименовывается —
-существующий AVI не портится при ошибке или отмене.
+Cancellation uses `Arc<AtomicBool>`. The worker checks it between progress
+samples, calls `scheduler.abort()` and removes the temporary `.part` file.
+Completed jobs are renamed into place atomically within the destination folder,
+so a previous AVI is only replaced after the new file is complete.
 
-## Cargo.toml
+### Project layout
 
-Основные зависимости зафиксированы точными версиями:
-
-```toml
-[package]
-name = "h264-to-avi"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.88"
-
-[features]
-default = []
-static-ffmpeg = ["ez-ffmpeg/static"]
-
-[dependencies]
-eframe = { version = "=0.33.0", default-features = false, features = [
-    "accesskit", "default_fonts", "glow",
-] }
-rfd = { version = "=0.15.4", default-features = false, features = ["common-controls-v6"] }
-ez-ffmpeg = "=0.20.0"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
-env_logger = "=0.11.12"
-
-[profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
-strip = "symbols"
+```text
+.
+├─ Cargo.toml
+├─ src/
+│  ├─ main.rs       — entry point, window/icon/logger setup
+│  ├─ lib.rs        — library exports for tests and headless reuse
+│  ├─ ui.rs         — egui UI, dialogs, progress rendering
+│  ├─ converter.rs  — ez-ffmpeg pipeline, progress, cancellation
+│  └─ error.rs      — typed errors and English messages
+├─ tests/convert.rs — real transcoding integration tests
+├─ scripts/
+│  ├─ build.ps1     — MSVC/SDK/libclang/FFmpeg-aware build
+│  └─ package.ps1   — portable dist/H264toAVI-win64 folder
+├─ docs/            — screenshot
+└─ README.ru.md     — Russian documentation
 ```
 
-`panic = "abort"` намеренно не включён: `catch_unwind` в фоновой задаче
-превращает панику в ошибку UI, а не в вечное «Конвертация…».
+## Build from source
 
-## Сборка
+### Requirements
 
-### 0. Что нужно
+- Rust stable (MSVC toolchain), 1.88 or newer.
+- Visual Studio 2022 Build Tools with **Desktop development with C++**
+  (MSVC x64 + Windows 10/11 SDK).
+- LLVM/libclang for `bindgen` (`winget install LLVM.LLVM`).
+- FFmpeg development build with `include/`, `lib/` and `bin/`.
 
-1. **Rust stable (MSVC)**: <https://rustup.rs> → `stable-x86_64-pc-windows-msvc`.
-2. **Visual Studio Build Tools 2022** с компонентом
-   «Desktop development with C++» (MSVC x64 + Windows 10/11 SDK).
-3. **LLVM/libclang** — нужен `bindgen` из `ffmpeg-sys-next`:
-   `winget install LLVM.LLVM`, затем проверьте `C:\Program Files\LLVM\bin\libclang.dll`.
-4. **FFmpeg с заголовками и import-библиотеками**. Варианты — ниже.
+`ez-ffmpeg` links against FFmpeg libraries, not the CLI. `ffmpeg.exe` in `PATH`
+is not required by the application; the libraries/DLLs are. The full shared
+build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) is used for releases.
 
-`ez-ffmpeg` линкуется с библиотеками FFmpeg (`avcodec`, `avformat`, …), а не
-запускает `ffmpeg.exe`. Поэтому **CLI ffmpeg.exe в PATH не обязателен**, но
-нужны `include/`, `lib/` при сборке и DLL при запуске dynamic-варианта.
-
-### Вариант A — динамическая линковка с готовым FFmpeg (проще всего)
-
-1. Скачайте **full shared** сборку: <https://www.gyan.dev/ffmpeg/builds/>
-   (`ffmpeg-release-full-shared.7z`). Проверено на FFmpeg 9.1.
-2. Распакуйте, например, в `C:\ffmpeg` так, чтобы были:
-   `C:\ffmpeg\include`, `C:\ffmpeg\lib`, `C:\ffmpeg\bin`.
-3. Соберите:
+### Dynamic build (recommended)
 
 ```powershell
 $env:FFMPEG_DIR = "C:\ffmpeg"
 .\scripts\build.ps1 -Package
 ```
 
-Скрипт найдёт MSVC/Windows SDK, `libclang`, выставит `BINDGEN_EXTRA_CLANG_ARGS`
-и выполнит `cargo build --release`. Результат:
+The script discovers Visual Studio, the Windows SDK and libclang, configures
+`BINDGEN_EXTRA_CLANG_ARGS`, runs `cargo build --release` and creates:
 
-```
+```text
 target\release\h264-to-avi.exe
-dist\H264toAVI-win64\H264toAVI.exe   ← запускать это
-dist\H264toAVI-win64\*.dll           ← 7 DLL FFmpeg должны лежать рядом
+dist\H264toAVI-win64\H264toAVI.exe
+dist\H264toAVI-win64\*.dll
 ```
 
-Без скрипта (из «x64 Native Tools Command Prompt for VS 2022»):
+For a manual build from an **x64 Native Tools Command Prompt for VS 2022**:
 
 ```powershell
 $env:FFMPEG_DIR = "C:\ffmpeg"
@@ -181,27 +205,10 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo build --release
 ```
 
-Если `bindgen` не видит `stdint.h`, задайте include-пути MSVC и Windows SDK:
+If `bindgen` cannot find `stdint.h`, add the MSVC and Windows SDK include paths
+to `BINDGEN_EXTRA_CLANG_ARGS`; `scripts/build.ps1` does this automatically.
 
-```powershell
-$sdk = "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0"
-$msvc = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.42.34226\include"
-$env:BINDGEN_EXTRA_CLANG_ARGS = "--target=x86_64-pc-windows-msvc " +
-  "-I`"$msvc`" -I`"$sdk\ucrt`" -I`"$sdk\shared`" -I`"$sdk\um`" -I`"$sdk\winrt`""
-cargo build --release
-```
-
-**Запуск:** `dist\H264toAVI-win64\H264toAVI.exe`. DLL из этой папки уже рядом
-с exe, поэтому PATH не нужен. Если запускать `target\release\h264-to-avi.exe`
-напрямую, добавьте `C:\ffmpeg\bin` в PATH или скопируйте DLL в `target\release`.
-
-> Gyan full build — GPL v3 (внутри libx264, libxvid, libmp3lame и др.).
-> См. `THIRD_PARTY_NOTICES.txt` в готовой папке.
-
-### Вариант B — статическая линковка (один exe, без DLL)
-
-Нужен vcpkg и статическая сборка FFmpeg с CRT `/MD`
-(`x64-windows-static-md` — именно `-md`, иначе Rust MSVC не слинкуется).
+### Static build (single exe)
 
 ```powershell
 git clone https://github.com/microsoft/vcpkg C:\vcpkg
@@ -211,39 +218,32 @@ C:\vcpkg\vcpkg install "ffmpeg[avcodec,avformat,avfilter,avdevice,swresample,sws
 .\scripts\build.ps1 -Static
 ```
 
-Это долго (FFmpeg и x264 собираются из исходников), зато `target\release\h264-to-avi.exe`
-самодостаточен. В `Cargo.toml` уже есть feature `static-ffmpeg`, которая
-включает `ez-ffmpeg/static`.
+The `static-ffmpeg` Cargo feature enables `ez-ffmpeg/static`. The
+`x64-windows-static-md` triplet matches Rust's `/MD` CRT. Building FFmpeg and
+x264 from source takes a long time, but the result has no DLL dependencies.
 
-> Если используете проприетарную сборку FFmpeg без GPL-компонентов, уберите
-> `x264` и используйте LGPL-совместимый H.264-энкодер (например, OpenH264)
-> или оставьте только MPEG-4 Part 2. Текущий код по умолчанию требует libx264.
+### Runtime DLLs
 
-### Вариант C — «FFmpeg установлен в системе»
+For the dynamic build, keep these next to the executable (or on `PATH`):
 
-С `ez-ffmpeg` это означает не `ffmpeg.exe` в PATH, а **системные libav*-DLL**.
-Можно собрать против установленного FFmpeg (`FFMPEG_DIR`), а при запуске
-положить его `bin` в PATH. Приложению всё равно нужны заголовки/`.lib` на этапе
-сборки. Запуск именно CLI `ffmpeg.exe` через `Command` здесь не используется:
-это ломает типизированный прогресс и безопасную обёртку `ez-ffmpeg`.
-
-### О консоли
-
-В `main.rs`:
-
-```rust
-#![cfg_attr(all(not(debug_assertions), target_os = "windows"),
-            windows_subsystem = "windows")]
+```text
+avcodec-63.dll
+avdevice-63.dll
+avfilter-12.dll
+avformat-63.dll
+avutil-61.dll
+swresample-7.dll
+swscale-10.dll
 ```
 
-В release консоль не появляется; в debug она остаётся для логов FFmpeg.
-Логи можно включить: `RUST_LOG=debug` при запуске из терминала.
+If they are missing, Windows reports a DLL load error before `main()` runs.
+The portable release includes all of them.
 
-## Какая команда FFmpeg генерируется
+## Generated FFmpeg commands
 
-Код не вызывает CLI, но настройки `ez-ffmpeg` эквивалентны:
+The application uses libav* through `ez-ffmpeg`, but its settings correspond to:
 
-**H.264 + MP3 (по умолчанию: Баланс, CRF 23, лимит по исходнику):**
+**H.264 + MP3 (Balanced, source bitrate cap):**
 
 ```bat
 ffmpeg -i "input.mp4" ^
@@ -254,11 +254,7 @@ ffmpeg -i "input.mp4" ^
   -f avi "output.avi"
 ```
 
-`-maxrate` здесь подставляется как `видеобитрейт_исходника × 1,1`. Если
-метаданные не содержат битрейт, приложение оценивает его по размеру файла и
-длительности.
-
-**MPEG-4 Part 2 + PCM (максимальная совместимость):**
+**MPEG-4 Part 2 + PCM (maximum compatibility):**
 
 ```bat
 ffmpeg -i "input.mkv" ^
@@ -268,7 +264,7 @@ ffmpeg -i "input.mkv" ^
   -f avi "output.avi"
 ```
 
-**Копирование видео без перекодирования:**
+**Video stream copy:**
 
 ```bat
 ffmpeg -i "input.mp4" ^
@@ -278,42 +274,35 @@ ffmpeg -i "input.mp4" ^
   -f avi "output.avi"
 ```
 
-Это дает размер, близкий к исходнику, но старый плеер может не открыть H.264
-в AVI. Для `.ts` и сырого `.h264` битстрим-фильтр не применяется.
+Why these settings:
 
-Почему так:
+- `-vtag H264` gives AVI players the expected FourCC.
+- `-bf 0` removes B-frames for better compatibility with old AVI decoders.
+- `-pix_fmt yuv420p` is the most compatible 8-bit pixel format.
+- `-ar 48000 -ac 2` keeps audio in the stereo 48 kHz form AVI expects.
+- `-f avi` is explicit because output is written to a temporary `.part` file.
+- Subtitles and extra tracks are not mapped; AVI does not store them reliably.
 
-- `-vtag H264` — FourCC, без него часть плееров не поймёт H.264 в AVI.
-- `-bf 0` — убираем B-кадры, чтобы старые AVI-плееры меньше спотыкались.
-- `-pix_fmt yuv420p` — самый совместимый 8-битный пиксельный формат.
-- `-ar 48000 -ac 2` — MP3/PCM и AVI дружат со стерео 48 кГц; surround
-  осознанно сводится в стерео.
-- `-f avi` — контейнер задан явно, потому что запись идёт во временный
-  `.part`-файл без расширения `.avi`.
-- Субтитры и дополнительные дорожки не мапятся: AVI их нормально не хранит.
+## Build artifacts and releases
 
-## Обработка ошибок
+`dist/` is intentionally ignored by Git. It contains FFmpeg DLLs larger than
+GitHub's per-file limit. Portable archives are distributed through
+[GitHub Releases](https://github.com/joker58/h264toAvi/releases). Each release
+includes a `.sha256` checksum file.
 
-| Ситуация | Сообщение / поведение |
-|---|---|
-| Файл удалён после диалога | «Файл не найден: …» |
-| Не video-контейнер | «Неподдерживаемое расширение…» |
-| Нет видеодорожки | «Во входном файле нет видеодорожки…» |
-| Нет libx264/libmp3lame в сборке FFmpeg | «В этой сборке FFmpeg отсутствует кодировщик…» |
-| Ошибка libavcodec/libavformat | «FFmpeg, этап «кодирование»: …» |
-| Нет папки/прав | «Не удалось переименовать готовый файл…» |
-| Отмена | «Отменено», временный файл удалён |
-| Паника фонового потока | «Внутренняя ошибка…», UI не зависает |
+The release workflow used for this repository:
 
-Если DLL FFmpeg отсутствуют, приложение не дойдёт до `main`: Windows покажет
-ошибку загрузки DLL. Это неизбежное следствие динамической линковки; лечится
-папкой `dist` или статической сборкой.
+```powershell
+.\scripts\build.ps1 -Package
+Compress-Archive -Path dist\H264toAVI-win64 `
+  -DestinationPath dist\H264toAVI-<version>-win64-portable.zip
+```
 
-## Тесты
+## Tests
 
-Тесты создают настоящий MP4 (H.264/AAC) через `ffmpeg.exe`, конвертируют его
-через тот же `ConversionRunner`, что и GUI, проверяют кодеки через `ffprobe`
-и полностью декодируют результат.
+The repository includes integration tests that create a real H.264/AAC MP4,
+run it through the same `ConversionRunner` used by the GUI, validate the output
+with `ffprobe` and fully decode the resulting AVI.
 
 ```powershell
 $env:FFMPEG_BIN  = "C:\ffmpeg\bin\ffmpeg.exe"
@@ -322,65 +311,62 @@ $env:PATH = "C:\ffmpeg\bin;$env:PATH"
 cargo test -- --nocapture
 ```
 
-Проверяются:
-- H.264 + MP3 в AVI (FourCC, декодирование);
-- MPEG-4 Part 2 + PCM в AVI;
-- путь с пробелом и кириллицей.
+Covered cases: H.264 + MP3 in AVI, MPEG-4 Part 2 + PCM in AVI, and paths with
+spaces and Cyrillic characters.
 
-## Известные ограничения
+## Known limitations
 
-1. **AVI устарел.** Нет современных фич, ограниченная индексация; файлы > 2 ГБ
-   требуют OpenDML и поддерживаются не всеми плеерами.
-2. **H.264 в AVI нестандартен.** FourCC `H264` и `-bf 0` повышают шансы, но
-   некоторые старые устройства/плееры всё равно не откроют файл. Запасной
-   вариант — MPEG-4 Part 2.
-3. **Только стерео 48 кГц.** Многоканальный звук сводится в стерео; это сделано
-   ради совместимости, но surround теряется.
-4. **Режим copy ограничен H.264 и MPEG-4 Part 2.** Для других кодеков нужно
-   перекодирование. H.264 в AVI и OpenDML могут не открыться в старом плеере.
-5. **Только 8-bit yuv420p.** HDR/10-bit источник не тонируется в SDR
-   автоматически; цвета могут выглядеть бледно. В режиме copy исходный
-   пиксельный формат сохраняется как есть.
-6. **Нет аппаратного ускорения.** libx264 на CPU; 4K/длинные файлы кодируются
-   медленно.
-7. **Один файл за раз**, без очереди и пакетной обработки.
-8. **Нет выбора разрешения/fps и two-pass.** Битрейт можно ограничить по
-   исходнику, но точный целевой размер не гарантируется.
-9. **Субтитры, главы, несколько аудиодорожек** не переносятся.
-10. **Нет лог-файла** в release; диагностика FFmpeg доступна через `RUST_LOG`
-    только при запуске из консоли.
-11. **EXE не подписан** — SmartScreen может предупредить при первом запуске.
-12. **Размер dynamic-поставки** ~250 МБ из-за full shared FFmpeg (все кодеки и
-    фильтры). Для уменьшения нужна минимальная сборка FFmpeg.
-13. **Лицензия.** Gyan full build распространяется под GPL v3; для закрытого
-    продукта нужна отдельная LGPL-сборка и совместимый H.264-энкодер.
+1. **AVI is legacy.** Indexing and size handling are limited; files over 2 GB
+   require OpenDML and may not work everywhere.
+2. **H.264 in AVI is non-standard.** FourCC and B-frame workarounds improve
+   compatibility, but old players may still reject the file.
+3. **Stereo 48 kHz only.** Multichannel audio is downmixed; surround is lost.
+4. **Copy mode supports only H.264 and MPEG-4 Part 2.** Other codecs must be
+   re-encoded.
+5. **8-bit yuv420p for re-encoding.** HDR/10-bit sources are not tone-mapped
+   automatically; copy mode preserves the source pixel format.
+6. **No hardware acceleration.** libx264 runs on the CPU, so 4K and long jobs
+   are slow.
+7. **One job at a time.** No batch queue yet.
+8. **No resolution/fps selector or two-pass mode.** Bitrate can be capped to the
+   source, but an exact target size is not guaranteed.
+9. **Subtitles, chapters and multiple audio tracks are not preserved.**
+10. **No log file in release builds.** Set `RUST_LOG=debug` and run from a
+    terminal for diagnostics.
+11. **The exe is unsigned.** SmartScreen may warn on first launch.
+12. **Large dynamic distribution.** The full shared FFmpeg build makes the
+    portable folder roughly 242 MB.
+13. **Licensing.** The bundled gyan.dev full build is GPL v3. A closed-source
+    product needs a separate LGPL-compatible FFmpeg build and encoder.
 
-## Идеи для улучшения
+## Roadmap
 
-- Пакетная очередь: несколько файлов, общий прогресс, папка назначения.
-- Выбор разрешения/fps/пресета x264 и точного целевого размера (two-pass).
-- Аппаратные энкодеры: NVENC / QSV / AMF с fallback на libx264.
-- Копирование аудио, если оно уже совместимо с AVI; отдельный выбор дорожек.
-- Пауза/продолжение (`FfmpegScheduler::pause/resume` уже есть в ez-ffmpeg).
-- HDR → SDR tone mapping и сохранение цветовых метаданных.
-- Оценка оставшегося времени (ETA) по `speed` и длительности.
-- Запись лога FFmpeg в файл и кнопка «Показать лог».
-- Открытие готового файла, запоминание последней папки и настроек.
-- Drag-and-drop нескольких файлов и ассоциация `.mp4`/`.mkv`.
-- Локализация (i18n), светлая тема, масштабирование UI.
-- Подпись exe и установщик (MSIX/Inno Setup).
-- CI на GitHub Actions: `cargo fmt --check`, `clippy`, тесты с FFmpeg.
+- Batch queue with per-file and total progress.
+- Resolution, fps, x264 preset and exact target-size (two-pass) controls.
+- Hardware encoders: NVENC, QSV and AMF with libx264 fallback.
+- Audio stream copy when the source codec is already AVI-compatible.
+- Pause/resume (`FfmpegScheduler::pause/resume` is available in ez-ffmpeg).
+- HDR → SDR tone mapping and color metadata preservation.
+- ETA based on encoding speed and duration.
+- FFmpeg log file plus a "Show log" action.
+- Remember the last folder and settings.
+- Multi-file drag-and-drop and file associations.
+- Light theme, UI scaling and localization.
+- Signed installer (MSIX/Inno Setup).
+- CI with `cargo fmt --check`, `clippy` and FFmpeg integration tests.
 
-## Лицензия
+## License
 
-Код приложения — MIT. FFmpeg и сторонние библиотеки имеют собственные лицензии;
-при распространении dynamic-сборки приложите `FFMPEG-LICENSE.txt` и
-`THIRD_PARTY_NOTICES.txt` из `dist/H264toAVI-win64`.
+Application code is MIT-licensed; see [LICENSE](LICENSE). FFmpeg and its
+third-party libraries have their own licenses. When redistributing the dynamic
+build, include `FFMPEG-LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` from the
+portable folder.
 
-## Ссылки
+## Links
 
 - egui/eframe: <https://github.com/emilk/egui>
 - ez-ffmpeg: <https://github.com/YeautyYE/ez-ffmpeg>
 - rfd: <https://github.com/PolyMeilex/rfd>
 - FFmpeg: <https://ffmpeg.org>
 - FFmpeg Windows builds: <https://www.gyan.dev/ffmpeg/builds/>
+- GitHub repository: <https://github.com/joker58/h264toAvi>

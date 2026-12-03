@@ -1,13 +1,13 @@
-//! H.264 → AVI: небольшой Windows-конвертер на Rust.
+//! H.264 → AVI: a small Windows converter written in Rust.
 //!
-//! Модули:
-//! - `main.rs` — точка входа, настройка окна и логгера;
-//! - `ui.rs` — весь egui-интерфейс;
-//! - `converter.rs` — ez-ffmpeg, прогресс, отмена;
-//! - `error.rs` — типизированные ошибки и русские сообщения.
+//! Modules:
+//! - `main.rs` — entry point, window and logger setup;
+//! - `ui.rs` — the entire egui interface;
+//! - `converter.rs` — ez-ffmpeg, progress and cancellation;
+//! - `error.rs` — typed errors and user-facing messages.
 //!
-//! В release-сборке под Windows отключаем консоль. В debug она остаётся,
-//! чтобы видеть логи FFmpeg.
+//! Release Windows builds hide the console; debug builds keep it so FFmpeg
+//! logs remain visible.
 #![cfg_attr(
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
@@ -19,9 +19,9 @@ use eframe::egui;
 use h264_to_avi::ui;
 
 fn main() -> eframe::Result<()> {
-    // FFmpeg пишет диагностику через log. Без логгера сообщения теряются.
-    // В release консоли нет, поэтому по умолчанию оставляем только warning;
-    // при необходимости можно задать RUST_LOG=debug и запустить из терминала.
+    // FFmpeg reports diagnostics through `log`. Without a logger those messages
+    // are lost. Release builds have no console, so keep warnings by default;
+    // set RUST_LOG=debug and run from a terminal when deeper logs are needed.
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .format_timestamp_millis()
         .try_init();
@@ -36,8 +36,8 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    // Необязательный аргумент: путь к исходному видео. Удобно для проверки
-    // и для будущей ассоциации файлов; флаги (`--...`) игнорируем.
+    // Optional argument: a source video path. Useful for testing and future
+    // file associations; flags (`--...`) are ignored.
     let initial_input = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
@@ -50,8 +50,8 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// Простая иконка окна, нарисованная в RGBA (без внешних .ico-файлов).
-/// Тёмный скруглённый квадрат, янтарная рамка и белый треугольник «play».
+/// A simple window icon generated as RGBA (no external .ico file): a dark
+/// rounded square, an amber border and a white play triangle.
 fn make_icon() -> egui::IconData {
     const SIZE: usize = 64;
     let mut rgba = vec![0u8; SIZE * SIZE * 4];
@@ -62,7 +62,7 @@ fn make_icon() -> egui::IconData {
 
     for y in 0..SIZE {
         for x in 0..SIZE {
-            // Скругление углов радиусом 13 пикселей.
+            // 13-pixel rounded corners.
             let radius = 13.0f32;
             let cx = if (x as f32) < radius {
                 radius
@@ -81,17 +81,17 @@ fn make_icon() -> egui::IconData {
             let dx = x as f32 - cx;
             let dy = y as f32 - cy;
             if dx * dx + dy * dy > radius * radius {
-                continue; // прозрачный угол
+                continue; // transparent corner
             }
 
             let mut color = dark;
 
-            // Рамка.
+            // Border.
             if x < 3 || y < 3 || x >= SIZE - 3 || y >= SIZE - 3 {
                 color = accent;
             }
 
-            // Треугольник «play»: слева направо сужается к центру.
+            // Play triangle: narrows from left to right toward the centre.
             if (23..=45).contains(&x) {
                 let t = (x - 23) as f32 / 22.0;
                 let half = 15.0 * (1.0 - t);

@@ -1,18 +1,18 @@
-//! Вся работа с FFmpeg: проверка входа, настройка энкодеров, запуск задачи,
-//! прогресс и отмена.
+//! All FFmpeg work: input validation, encoder setup, job startup, progress and
+//! cancellation.
 //!
-//! Важно: здесь нет ни одной строки `unsafe` — всем C-API FFmpeg управляет
-//! `ez-ffmpeg`. Мы работаем только с безопасными типами `FfmpegContext`,
-//! `FfmpegScheduler`, `Output`, `ProgressHandle`.
+//! There is no `unsafe` code here: `ez-ffmpeg` owns the FFmpeg C API. We only use
+//! safe types such as `FfmpegContext`, `FfmpegScheduler`, `Output` and
+//! `ProgressHandle`.
 //!
-//! Поток выполнения:
-//!   1. UI вызывает [`ConversionRunner::start`] (быстро, без блокировки).
-//!   2. `tokio::task::spawn_blocking` запускает [`run_job`] в отдельном потоке
-//!      блокирующего пула Tokio.
-//!   3. `run_job` раз в ~100 мс снимает `ProgressHandle::snapshot()` и шлёт
-//!      [`Event::Progress`] в UI через `std::sync::mpsc`.
-//!   4. При нажатии «Отмена» UI выставляет `AtomicBool`; цикл замечает флаг,
-//!      вызывает `scheduler.abort()` и удаляет недописанный временный файл.
+//! Execution flow:
+//!   1. The UI calls [`ConversionRunner::start`] (fast, non-blocking).
+//!   2. `tokio::task::spawn_blocking` runs [`run_job`] on a separate Tokio
+//!      blocking-pool thread.
+//!   3. `run_job` samples `ProgressHandle::snapshot()` about once per 100 ms and
+//!      sends [`Event::Progress`] to the UI through `std::sync::mpsc`.
+//!   4. When Cancel is pressed, the UI sets an `AtomicBool`; the loop observes
+//!      it, calls `scheduler.abort()` and removes the incomplete temporary file.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -32,19 +32,19 @@ use tokio::runtime::Runtime;
 
 use crate::error::AppError;
 
-/// Поддерживаемые входные контейнеры. H.264 обычно лежит в MP4/MKV/MOV,
-/// но иногда встречается в «сыром» .h264 или .ts — их тоже принимаем.
+/// Supported input containers. H.264 is usually stored in MP4/MKV/MOV, but raw
+/// .h264 and .ts files are accepted as well.
 pub const SUPPORTED_INPUT_EXTENSIONS: &[&str] =
     &["mp4", "mkv", "mov", "m4v", "h264", "264", "ts", "m2ts"];
 
-/// Видеокодек выходного AVI.
+/// Video codec of the output AVI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VideoCodec {
-    /// H.264 (libx264) + FourCC `H264`. Основной вариант.
+    /// H.264 (libx264) with the `H264` FourCC. The default choice.
     #[default]
     H264,
-    /// MPEG-4 Part 2 (mpeg4) + FourCC `XVID`. Запасной вариант для старых
-    /// плееров, которые плохо понимают H.264 внутри AVI.
+    /// MPEG-4 Part 2 (mpeg4) with the `XVID` FourCC. A fallback for older
+    /// players that handle H.264 in AVI poorly.
     Mpeg4,
 }
 
@@ -59,10 +59,10 @@ impl VideoCodec {
     pub fn hint(self) -> &'static str {
         match self {
             Self::H264 => {
-                "Лучшее качество. В AVI требует FourCC H264; часть старых плееров может не открыть файл."
+                "Best quality. AVI needs the H264 FourCC; some older players may not open the file."
             }
             Self::Mpeg4 => {
-                "Максимальная совместимость со старыми AVI-плеерами, но качество/сжатие хуже."
+                "Maximum compatibility with older AVI players, at the cost of quality/compression."
             }
         }
     }
@@ -82,13 +82,13 @@ impl VideoCodec {
     }
 }
 
-/// Аудиокодек выходного AVI.
+/// Audio codec of the output AVI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AudioCodec {
-    /// MP3 (libmp3lame) — привычный для AVI и компактный вариант.
+    /// MP3 (libmp3lame) — compact and familiar for AVI.
     #[default]
     Mp3,
-    /// PCM signed 16-bit little-endian — без потерь, но файл заметно больше.
+    /// PCM signed 16-bit little-endian — lossless, but a much larger file.
     Pcm,
 }
 
@@ -102,8 +102,8 @@ impl AudioCodec {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Mp3 => "Битрейт 192 кбит/с, стерео 48 кГц.",
-            Self::Pcm => "Без потерь, стерео 48 кГц. AVI будет в несколько раз больше.",
+            Self::Mp3 => "192 kbps stereo, 48 kHz.",
+            Self::Pcm => "Lossless stereo, 48 kHz. The AVI will be several times larger.",
         }
     }
 
@@ -115,35 +115,34 @@ impl AudioCodec {
     }
 }
 
-/// Профиль качества для перекодирования H.264.
+/// Quality profile for H.264 re-encoding.
 ///
-/// Для MPEG-4 Part 2 CRF не применяется, поэтому профили отображаются
-/// в `q:v` (6 / 4 / 3).
+/// MPEG-4 Part 2 does not use CRF, so profiles map to `q:v` (6 / 4 / 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QualityProfile {
-    /// Меньше файл, заметнее компрессионные артефакты.
+    /// Smaller files with more visible compression artifacts.
     Compact,
-    /// Разумный компромисс; используется по умолчанию.
+    /// A reasonable trade-off; used by default.
     #[default]
     Balanced,
-    /// Максимальное качество; файл может быть значительно больше исходника.
+    /// Maximum quality; the output may be much larger than the source.
     High,
 }
 
 impl QualityProfile {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Compact => "Компактно (CRF 26)",
-            Self::Balanced => "Баланс (CRF 23)",
-            Self::High => "Высокое качество (CRF 20)",
+            Self::Compact => "Compact (CRF 26)",
+            Self::Balanced => "Balanced (CRF 23)",
+            Self::High => "High quality (CRF 20)",
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Compact => "CRF 26 — минимальный размер, возможны артефакты.",
-            Self::Balanced => "CRF 23 — баланс размера и качества.",
-            Self::High => "CRF 20 — высокое качество, файл может вырасти.",
+            Self::Compact => "CRF 26 — smallest files, some compression artifacts are possible.",
+            Self::Balanced => "CRF 23 — a balance between size and quality.",
+            Self::High => "CRF 20 — high quality; the output may grow substantially.",
         }
     }
 
@@ -164,8 +163,8 @@ impl QualityProfile {
     }
 }
 
-/// Параметры одного задания. Все пути — `PathBuf`, а не строки: так мы не
-/// теряем кириллицу, пробелы и длинные имена на Windows.
+/// One conversion job. Paths stay `PathBuf` rather than strings so Windows
+/// Unicode paths, spaces and long names survive intact.
 #[derive(Debug, Clone)]
 pub struct Job {
     pub input: PathBuf,
@@ -173,13 +172,13 @@ pub struct Job {
     pub video: VideoCodec,
     pub audio: AudioCodec,
     pub quality: QualityProfile,
-    /// Не давать видеобитрейту превысить битрейт исходника более чем на 10 %.
+    /// Do not let the video bitrate exceed the source bitrate by more than 10%.
     pub limit_bitrate: bool,
-    /// Не перекодировать видео, только сменить контейнер и аудио.
+    /// Do not re-encode video; only change the container and audio.
     pub copy_video: bool,
 }
 
-/// Этап, который сейчас выполняется. UI переводит его в русский текст.
+/// Current pipeline stage. The UI maps it to a human-readable label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Analyzing,
@@ -187,19 +186,19 @@ pub enum Stage {
     Finalizing,
 }
 
-/// Снимок прогресса, безопасный для передачи в UI (без указателей FFmpeg).
+/// A safe progress snapshot for the UI (no FFmpeg pointers).
 #[derive(Debug, Clone)]
 pub struct ProgressInfo {
-    /// `None`, если длительность контейнера неизвестна (VFR/битый индекс).
+    /// `None` when the container duration is unknown (VFR or a broken index).
     pub percent: Option<f32>,
     pub out_time: Duration,
     pub total: Option<Duration>,
-    /// Скорость кодирования в «медиасекундах за секунду» (как `speed=` FFmpeg).
+    /// Encoding speed in media seconds per wall-clock second (`speed=` in FFmpeg).
     pub speed: Option<f32>,
     pub fps: Option<f32>,
 }
 
-/// События фоновой задачи.
+/// Events sent by the background job.
 #[derive(Debug)]
 pub enum Event {
     Stage(Stage),
@@ -218,16 +217,16 @@ impl Event {
     }
 }
 
-/// Итог успешной конвертации.
+/// Result of a successful conversion.
 struct JobSummary {
     output: PathBuf,
     elapsed: Duration,
 }
 
-/// Владелец Tokio-рантайма и канала событий.
+/// Owns the Tokio runtime and the event channel.
 ///
-/// Живёт в UI-потоке. Сам рантайм нужен только как исполнитель
-/// `spawn_blocking`; UI при этом не блокируется.
+/// Lives on the UI thread. The runtime is only an executor for `spawn_blocking`,
+/// so the UI stays responsive.
 pub struct ConversionRunner {
     runtime: Option<Runtime>,
     receiver: Option<Receiver<Event>>,
@@ -242,7 +241,7 @@ impl ConversionRunner {
             .thread_name("avi-converter-rt")
             .enable_all()
             .build()
-            .map_err(|e| AppError::Internal(format!("не удалось создать Tokio runtime: {e}")))?;
+            .map_err(|e| AppError::Internal(format!("could not create the Tokio runtime: {e}")))?;
 
         Ok(Self {
             runtime: Some(runtime),
@@ -256,21 +255,21 @@ impl ConversionRunner {
         self.busy
     }
 
-    /// Запускает задание. Возвращает управление сразу после постановки задачи
-    /// в Tokio, поэтому egui продолжает перерисовываться.
+    /// Starts a job. Returns immediately after submitting it to Tokio, so egui
+    /// keeps repainting.
     pub fn start(&mut self, job: Job) -> Result<(), AppError> {
         if self.busy {
             return Err(AppError::Internal(
-                "предыдущая конвертация ещё выполняется".to_owned(),
+                "a previous conversion is still running".to_owned(),
             ));
         }
 
         let runtime = self
             .runtime
             .as_ref()
-            .ok_or_else(|| AppError::Internal("Tokio runtime уже остановлен".to_owned()))?;
+            .ok_or_else(|| AppError::Internal("the Tokio runtime is already stopped".to_owned()))?;
 
-        // Новый канал на каждое задание: старые события не «протекут» в UI.
+        // A fresh channel per job so stale events cannot leak into the UI.
         let (tx, rx) = mpsc::channel();
         self.receiver = Some(rx);
         self.cancel.store(false, Ordering::SeqCst);
@@ -282,14 +281,12 @@ impl ConversionRunner {
         handle.spawn(async move {
             let blocking_tx = tx.clone();
             let joined = tokio::task::spawn_blocking(move || {
-                // Паника внутри FFmpeg-обёртки или нашего кода не должна
-                // оставить UI в вечном состоянии «Конвертация...».
+                // A panic in the FFmpeg wrapper or our code must not leave the
+                // UI stuck in a permanent "Converting..." state.
                 let result = catch_unwind(AssertUnwindSafe(|| run_job(job, blocking_tx, cancel)));
                 match result {
                     Ok(value) => value,
-                    Err(_) => Err(AppError::Internal(
-                        "рабочий поток завершился с паникой".to_owned(),
-                    )),
+                    Err(_) => Err(AppError::Internal("the worker thread panicked".to_owned())),
                 }
             })
             .await;
@@ -302,17 +299,17 @@ impl ConversionRunner {
                 Ok(Err(error)) if error.is_cancelled() => Event::Cancelled,
                 Ok(Err(error)) => Event::Failed(error.to_string()),
                 Err(join_error) => {
-                    Event::Failed(format!("фоновый поток завершился с ошибкой: {join_error}"))
+                    Event::Failed(format!("the background thread failed: {join_error}"))
                 }
             };
-            // Если UI уже закрыт, отправка просто вернёт Err — игнорируем.
+            // If the UI is already gone, send() simply returns Err; ignore it.
             let _ = tx.send(event);
         });
 
         Ok(())
     }
 
-    /// Забирает все накопившиеся события. Вызывается каждый кадр UI.
+    /// Drains all pending events. Called once per UI frame.
     pub fn poll(&mut self) -> Vec<Event> {
         let Some(receiver) = self.receiver.as_ref() else {
             return Vec::new();
@@ -340,7 +337,7 @@ impl ConversionRunner {
             if self.busy {
                 self.busy = false;
                 events.push(Event::Failed(
-                    "фоновый поток неожиданно завершился без результата".to_owned(),
+                    "the background thread stopped without a result".to_owned(),
                 ));
             }
             self.receiver = None;
@@ -349,14 +346,14 @@ impl ConversionRunner {
         events
     }
 
-    /// Мягкая отмена: фоновый цикл увидит флаг максимум через ~100 мс.
+    /// Soft cancel: the background loop observes the flag within ~100 ms.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
     }
 
-    /// Останавливает рантайм при выходе из приложения. Не ждём бесконечно:
-    /// FFmpeg-потоки должны получить шанс завершиться, но закрытие окна не
-    /// должно «висеть» из-за зависшего кодека.
+    /// Stops the runtime when the application exits. It does not wait forever:
+    /// FFmpeg threads get a chance to finish, but closing the window must not
+    /// hang on a stuck codec.
     pub fn shutdown(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
         self.busy = false;
@@ -373,7 +370,7 @@ impl Drop for ConversionRunner {
     }
 }
 
-/// Непосредственно конвертация. Выполняется в блокирующем потоке.
+/// The actual conversion. Runs on a blocking thread.
 fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSummary, AppError> {
     let started = Instant::now();
     send_stage(&tx, Stage::Analyzing);
@@ -383,11 +380,11 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
 
     let input = path_to_utf8(&job.input)?;
 
-    // Проверяем, что FFmpeg действительно видит видеодорожку. Заодно
-    // получаем длительность для прогресс-бара. Ошибки probe превращаем в
-    // понятное сообщение, а не в «FFmpeg error -1».
+    // Make sure FFmpeg actually sees a video stream. This also gives us the
+    // duration for the progress bar. Probe errors become readable messages
+    // instead of "FFmpeg error -1".
     let video_info = find_video_stream_info(input.clone()).map_err(|e| AppError::Ffmpeg {
-        stage: "анализ входного файла",
+        stage: "input analysis",
         details: e.to_string(),
     })?;
     let (source_codec, source_video_bitrate) = match video_info.as_ref() {
@@ -407,7 +404,7 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
 
     let has_audio = find_audio_stream_info(input.clone())
         .map_err(|e| AppError::Ffmpeg {
-            stage: "поиск аудиодорожки",
+            stage: "audio stream lookup",
             details: e.to_string(),
         })?
         .is_some();
@@ -415,9 +412,9 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
     let duration_us = get_duration_us(input.clone()).unwrap_or(0);
     let total = (duration_us > 0).then(|| Duration::from_micros(duration_us as u64));
 
-    // Проверяем энкодеры заранее, чтобы ошибка была внятной, а не
-    // «Unknown encoder 'libx264'» из недр libavcodec. В режиме copy
-    // видеокодер не нужен вовсе.
+    // Check encoders up front so the error is clear instead of a bare
+    // "Unknown encoder 'libx264'" from libavcodec. Copy mode needs no video
+    // encoder at all.
     if !job.copy_video {
         ensure_encoder(job.video.encoder())?;
     }
@@ -425,9 +422,9 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
         ensure_encoder(job.audio.encoder())?;
     }
 
-    // Ограничение по исходнику: maxrate = видеобитрейт источника × 1,1.
-    // Если контейнер не сообщает битрейт, оцениваем его по размеру файла
-    // и длительности, вычитая примерный битрейт аудио.
+    // Source-based limit: maxrate = source video bitrate × 1.1. If the
+    // container does not expose a bitrate, estimate it from the file size and
+    // duration, subtracting an approximate audio bitrate.
     let maxrate_bps = if job.limit_bitrate && !job.copy_video {
         source_video_maxrate_bps(source_video_bitrate, &job.input, duration_us, has_audio)
     } else {
@@ -436,26 +433,27 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
 
     check_cancelled(&cancel)?;
 
-    // Пишем не сразу в выбранный файл, а в скрытый временный файл рядом.
-    // Так существующий AVI не пострадает, если кодирование упадёт/отменится.
+    // Write to a hidden temporary file next to the destination rather than
+    // directly to the chosen path. An existing AVI survives a failed or
+    // cancelled encode.
     let temp_output = temp_output_path(&job.output);
     if temp_output.exists() {
         fs::remove_file(&temp_output).map_err(|e| AppError::Io {
-            action: "не удалось удалить старый временный файл",
+            action: "could not remove the old temporary file",
             path: temp_output.clone(),
             source: e,
         })?;
     }
     let temp_output_str = path_to_utf8(&temp_output)?;
 
-    // Явно задаём контейнер AVI: расширение временного файла (.part) не
-    // должно влиять на выбор муксера.
+    // Force the AVI container: the temporary file's .part extension must not
+    // influence muxer selection.
     let mut output_cfg = Output::from(temp_output_str).set_format("avi");
 
     if job.copy_video {
-        // Видео копируется пакетами, без декодирования и кодирования.
-        // H.264 из MP4/MKV/MOV хранится в AVCC-формате, а AVI ожидает
-        // Annex B — поэтому нужен bitstream-фильтр h264_mp4toannexb.
+        // Video is packet-copied without decoding or encoding. H.264 in
+        // MP4/MKV/MOV is stored in AVCC form, while AVI expects Annex B, so the
+        // h264_mp4toannexb bitstream filter is required.
         let copy_tag = if source_codec == "h264" {
             "H264"
         } else {
@@ -473,17 +471,17 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
             .set_video_codec(job.video.encoder())
             .set_video_codec_tag(job.video.avi_tag())
             .set_pix_fmt("yuv420p")
-            // Только видео и (при наличии) первая аудиодорожка. Субтитры и
-            // дополнительные дорожки в AVI не переносим.
+            // Video plus the first audio stream, if present. Subtitles and
+            // extra tracks are not carried into AVI.
             .add_stream_map("0:v:0");
 
-        // Пресеты подбираем под кодек.
+        // Encoder presets differ by codec.
         output_cfg = match job.video {
             VideoCodec::H264 => output_cfg
                 .set_video_codec_opt("preset", "medium")
                 .set_video_codec_opt("crf", job.quality.crf())
-                // B-кадры в AVI поддерживаются не всеми старыми плеерами.
-                // Отключаем их ради совместимости (файл чуть больше).
+                // Not every old player handles B-frames in AVI. Disable them
+                // for compatibility; the file grows only slightly.
                 .set_video_codec_opt("bf", "0"),
             VideoCodec::Mpeg4 => output_cfg.set_video_qscale(job.quality.mpeg4_qscale()),
         };
@@ -514,24 +512,25 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
         .output(output_cfg)
         .build()
         .map_err(|e| AppError::Ffmpeg {
-            stage: "подготовка кодировщика",
+            stage: "encoder setup",
             details: e.to_string(),
         })?;
 
     let scheduler = FfmpegScheduler::new(context)
         .start()
         .map_err(|e| AppError::Ffmpeg {
-            stage: "запуск кодирования",
+            stage: "encoder start",
             details: e.to_string(),
         })?;
 
     let progress_handle = scheduler.progress_handle();
     let mut last_emit = Instant::now() - Duration::from_secs(1);
 
-    // Ждём завершения, но не блокируемся в wait() — иначе нельзя отменить.
+    // Wait for completion without blocking in wait(); otherwise cancellation
+    // would be impossible.
     while !progress_handle.is_ended() {
         if cancel.load(Ordering::SeqCst) {
-            // abort() останавливает воркеры и не пытается дописать индекс AVI.
+            // abort() stops workers without trying to finalize the AVI index.
             scheduler.abort();
             remove_temp(&temp_output);
             return Err(AppError::Cancelled);
@@ -562,10 +561,10 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
         thread::sleep(Duration::from_millis(100));
     }
 
-    // Потоки завершились; wait() здесь возвращается практически мгновенно и
-    // отдаёт накопленную ошибку, если она была.
+    // Workers have finished; wait() returns almost immediately and reports any
+    // recorded error.
     scheduler.wait().map_err(|e| AppError::Ffmpeg {
-        stage: "кодирование",
+        stage: "encoding",
         details: e.to_string(),
     })?;
 
@@ -575,19 +574,19 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
     }
 
     let metadata = fs::metadata(&temp_output).map_err(|e| AppError::Io {
-        action: "не удалось проверить результат",
+        action: "could not verify the output",
         path: temp_output.clone(),
         source: e,
     })?;
     if metadata.len() == 0 {
         remove_temp(&temp_output);
         return Err(AppError::Internal(
-            "FFmpeg создал пустой выходной файл".to_owned(),
+            "FFmpeg produced an empty output file".to_owned(),
         ));
     }
 
     send_stage(&tx, Stage::Finalizing);
-    // Атомарно переименовываем temp -> выбранный путь (в пределах одной папки).
+    // Atomically rename temp -> destination within the same directory.
     finalize_output(&temp_output, &job.output)?;
 
     Ok(JobSummary {
@@ -596,7 +595,7 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
     })
 }
 
-/// Проверки, которые не требуют открытия файла.
+/// Checks that do not require opening the media file.
 fn validate_job(job: &Job) -> Result<(), AppError> {
     let metadata = fs::metadata(&job.input).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -611,7 +610,7 @@ fn validate_job(job: &Job) -> Result<(), AppError> {
     if !metadata.is_file() {
         return Err(AppError::InputRead {
             path: job.input.clone(),
-            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "это не обычный файл"),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
         });
     }
 
@@ -652,9 +651,9 @@ fn validate_job(job: &Job) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Сравниваем канонизированные пути, чтобы `Movie.mp4` и `./movie.mp4`
-/// не считались разными файлами. Если канонизация не удалась (например,
-/// выходного файла ещё нет), сравниваем абсолютные пути.
+/// Compare canonical paths so `Movie.mp4` and `./movie.mp4` are not treated as
+/// different files. If canonicalization fails (the output does not exist yet),
+/// compare absolute paths instead.
 fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
@@ -664,7 +663,7 @@ fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
     match (left_canon, right_canon) {
         (Some(left), Some(right)) => left == right,
         _ => {
-            // Выходного файла ещё нет — сравниваем нормализованные абсолютные пути.
+            // The output does not exist yet; compare absolute paths.
             let cwd = std::env::current_dir().unwrap_or_default();
             absolutize(left, &cwd) == absolutize(right, &cwd)
         }
@@ -690,10 +689,10 @@ fn ensure_encoder(name: &'static str) -> Result<(), AppError> {
     }
 }
 
-/// Считает `maxrate` для видео: битрейт исходной видеодорожки × 1,1.
+/// Computes the video `maxrate`: source video bitrate × 1.1.
 ///
-/// Если контейнер не сообщает битрейт видеопотока (частая ситуация у MKV),
-/// оцениваем его по размеру файла, длительности и примерному битрейту аудио.
+/// If the container reports no video bitrate (common in MKV), estimate it from
+/// the file size, duration and an approximate audio bitrate.
 fn source_video_maxrate_bps(
     reported_video_bitrate: i64,
     input: &Path,
@@ -713,7 +712,7 @@ fn source_video_maxrate_bps(
         let bytes = fs::metadata(input).ok()?.len() as f64;
         let total_bps = bytes * 8.0 / duration_s;
         let estimated_audio_bps = if has_audio { 192_000.0 } else { 0.0 };
-        // Не позволяем оценке упасть почти до нуля на очень коротком файле.
+        // Keep the estimate from collapsing on a very short file.
         (total_bps - estimated_audio_bps).max(total_bps * 0.75)
     };
 
@@ -721,13 +720,13 @@ fn source_video_maxrate_bps(
         return None;
     }
 
-    // Нижняя граница защищает от совсем низких/битых метаданных, верхняя —
-    // от переполнения при неверном битрейте в контейнере.
+    // The lower bound protects against broken metadata; the upper bound
+    // protects against overflow from an absurd container bitrate.
     Some((video_bps * 1.1).clamp(250_000.0, 200_000_000.0) as i64)
 }
 
-/// H.264 в MP4/MKV/MOV обычно хранится в AVCC (длина NAL перед каждым NAL),
-/// а AVI ожидает Annex B. Для TS и сырого .h264 фильтр не нужен.
+/// H.264 in MP4/MKV/MOV is usually AVCC (length-prefixed NAL units), while AVI
+/// expects Annex B. TS and raw .h264 need no filter.
 fn needs_h264_annexb(path: &Path) -> bool {
     let extension = path
         .extension()
@@ -748,8 +747,8 @@ fn send_stage(tx: &Sender<Event>, stage: Stage) {
     let _ = tx.send(Event::Stage(stage));
 }
 
-/// Скрытый временный файл в той же папке, что и результат. `set_format("avi")`
-/// всё равно заставит FFmpeg использовать AVI-муксер.
+/// Hidden temporary file in the destination directory. `set_format("avi")`
+/// still forces FFmpeg to use the AVI muxer.
 fn temp_output_path(output: &Path) -> PathBuf {
     let file_name = output
         .file_name()
@@ -759,27 +758,27 @@ fn temp_output_path(output: &Path) -> PathBuf {
     parent.join(format!(".{file_name}.{}.part", std::process::id()))
 }
 
-/// На Windows `fs::rename` не перезаписывает существующий файл. Сначала
-/// пробуем rename, а при конфликте удаляем старый результат только после
-/// успешного создания нового временного файла.
+/// On Windows `fs::rename` does not overwrite an existing file. Try rename
+/// first, and on conflict remove the old result only after the new temporary
+/// file has been completed.
 fn finalize_output(temp: &Path, destination: &Path) -> Result<(), AppError> {
     match fs::rename(temp, destination) {
         Ok(()) => Ok(()),
         Err(rename_error) => {
             if destination.exists() {
                 fs::remove_file(destination).map_err(|e| AppError::Io {
-                    action: "не удалось перезаписать существующий файл",
+                    action: "could not overwrite the existing file",
                     path: destination.to_path_buf(),
                     source: e,
                 })?;
                 fs::rename(temp, destination).map_err(|e| AppError::Io {
-                    action: "не удалось переименовать готовый файл",
+                    action: "could not rename the completed file",
                     path: destination.to_path_buf(),
                     source: e,
                 })
             } else {
                 Err(AppError::Io {
-                    action: "не удалось переименовать готовый файл",
+                    action: "could not rename the completed file",
                     path: destination.to_path_buf(),
                     source: rename_error,
                 })
@@ -789,8 +788,8 @@ fn finalize_output(temp: &Path, destination: &Path) -> Result<(), AppError> {
 }
 
 fn remove_temp(path: &Path) {
-    // Ошибку удаления временного файла не показываем: она не должна
-    // затирать исходную ошибку конвертации.
+    // Do not surface a temporary-file removal error: it must not hide the
+    // original conversion error.
     let _ = fs::remove_file(path);
 }
 

@@ -1,8 +1,8 @@
-//! Ядро приложения H.264 → AVI.
+//! Core library for H.264 → AVI.
 //!
-//! Модули вынесены в библиотеку, чтобы их можно было покрыть интеграционными
-//! тестами и при желании переиспользовать в headless-режиме. Бинарник
-//! (`main.rs`) лишь запускает eframe.
+//! Modules live in a library so integration tests can exercise them and the
+//! conversion core can be reused in headless mode. The binary (`main.rs`) only
+//! starts eframe.
 
 pub mod converter;
 pub mod error;

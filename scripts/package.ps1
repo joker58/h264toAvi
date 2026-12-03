@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Собирает переносимую папку dist\H264toAVI-win64 с exe и DLL FFmpeg.
+    Builds the portable dist\H264toAVI-win64 folder with the exe and FFmpeg DLLs.
 
 .EXAMPLE
     .\scripts\package.ps1 -FfmpegDir C:\ffmpeg
@@ -19,16 +19,16 @@ $outDir = Join-Path $distRoot 'H264toAVI-win64'
 $ffmpegBin = if ($FfmpegDir) { Join-Path $FfmpegDir 'bin' } else { $null }
 
 if (-not (Test-Path $exe)) {
-    throw "Нет $exe. Сначала выполните: cargo build --release"
+    throw "$exe is missing. Run cargo build --release first."
 }
 if (-not $ffmpegBin -or -not (Test-Path $ffmpegBin)) {
-    throw 'Не задан FfmpegDir (или в нём нет bin). Для dynamic-сборки DLL обязательны.'
+    throw 'FfmpegDir is not set (or has no bin directory). A dynamic build requires the DLLs.'
 }
 
-# Защита от случайного удаления не того каталога.
+# Guard against deleting the wrong directory by accident.
 $resolvedDist = [System.IO.Path]::GetFullPath($distRoot)
 if ($resolvedDist -ne (Join-Path ([System.IO.Path]::GetFullPath($root)) 'dist')) {
-    throw "Неожиданный путь dist: $resolvedDist"
+    throw "Unexpected dist path: $resolvedDist"
 }
 if (Test-Path $outDir) {
     Remove-Item -LiteralPath $outDir -Recurse -Force
@@ -42,8 +42,8 @@ $docsOut = Join-Path $outDir 'docs'
 New-Item -ItemType Directory -Force -Path $docsOut | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'docs\screenshot.png') -Destination (Join-Path $docsOut 'screenshot.png') -ErrorAction SilentlyContinue
 
-# ez-ffmpeg линкуется со всеми семью библиотеками, поэтому DLL должны лежать
-# рядом с exe (или быть в PATH). Имена версионированы — копируем по маске.
+# ez-ffmpeg links all seven libraries, so their DLLs must sit next to the exe
+# (or be on PATH). Names are versioned, so copy them by pattern.
 $patterns = @(
     'avcodec-*.dll',
     'avdevice-*.dll',
@@ -57,7 +57,7 @@ $copied = @()
 foreach ($pattern in $patterns) {
     $dll = Get-ChildItem -LiteralPath $ffmpegBin -Filter $pattern -File -ErrorAction SilentlyContinue
     if (-not $dll) {
-        throw "Не найдена DLL по маске $pattern в $ffmpegBin"
+        throw "No DLL matching $pattern was found in $ffmpegBin"
     }
     foreach ($file in $dll) {
         Copy-Item -LiteralPath $file.FullName -Destination $outDir
@@ -78,14 +78,14 @@ if (Test-Path $ffmpegReadme) {
 H.264 to AVI
 ============
 
-Приложение: MIT, исходники в каталоге проекта.
-FFmpeg: GPL v3 (использована full shared-сборка с libx264/libmp3lame).
+Application: MIT; source code is in the project repository.
+FFmpeg: GPL v3 (a full shared build with libx264/libmp3lame is used).
 FFmpeg source: https://ffmpeg.org / https://github.com/FFmpeg/FFmpeg
-Сборка FFmpeg: https://www.gyan.dev/ffmpeg/builds/
+FFmpeg build: https://www.gyan.dev/ffmpeg/builds/
 
-DLL из этой папки являются отдельными компонентами FFmpeg.
-При распространении приложения соблюдайте условия лицензии FFmpeg (GPL v3)
-и лицензий сторонних библиотек, включённых в сборку FFmpeg.
+The DLLs in this folder are separate FFmpeg components.
+When redistributing the application, comply with the FFmpeg GPL v3 license and
+the licenses of the third-party libraries included in the FFmpeg build.
 '@ | Set-Content -LiteralPath (Join-Path $outDir 'THIRD_PARTY_NOTICES.txt') -Encoding UTF8
 
 $hashLines = Get-ChildItem -LiteralPath $outDir -File |
@@ -96,14 +96,14 @@ $hashLines = Get-ChildItem -LiteralPath $outDir -File |
     }
 $hashLines | Set-Content -LiteralPath (Join-Path $outDir 'SHA256SUMS.txt') -Encoding ASCII
 
-Write-Host "Готово: $outDir" -ForegroundColor Green
+Write-Host "Done: $outDir" -ForegroundColor Green
 Get-ChildItem -LiteralPath $outDir -File |
     Measure-Object Length -Sum |
-    ForEach-Object { "Файлов: $($_.Count), суммарно: $([math]::Round($_.Sum / 1MB, 1)) МБ" }
+    ForEach-Object { "Files: $($_.Count), total: $([math]::Round($_.Sum / 1MB, 1)) MB" }
 
 if ($Zip) {
     $zipPath = Join-Path $distRoot 'H264toAVI-win64.zip'
     if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     Compress-Archive -Path (Join-Path $outDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
-    Write-Host "Архив: $zipPath" -ForegroundColor Green
+    Write-Host "Archive: $zipPath" -ForegroundColor Green
 }
