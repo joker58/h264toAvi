@@ -17,17 +17,28 @@
 .PARAMETER Package
     After a successful dynamic build, create dist\H264toAVI-win64.
 
+.PARAMETER Sign
+    Sign the executable with scripts\sign.ps1. Configure
+    H264TOAVI_SIGN_PFX/H264TOAVI_SIGN_PASSWORD or
+    H264TOAVI_SIGN_THUMBPRINT first.
+
 .EXAMPLE
     .\scripts\build.ps1 -FfmpegDir C:\ffmpeg -Package
 
 .EXAMPLE
     .\scripts\build.ps1 -Static
+
+.EXAMPLE
+    $env:H264TOAVI_SIGN_PFX = "C:\keys\codesign.pfx"
+    $env:H264TOAVI_SIGN_PASSWORD = "..."
+    .\scripts\build.ps1 -FfmpegDir C:\ffmpeg -Sign -Package
 #>
 [CmdletBinding()]
 param(
     [string]$FfmpegDir = $env:FFMPEG_DIR,
     [switch]$Static,
-    [switch]$Package
+    [switch]$Package,
+    [switch]$Sign
 )
 
 $ErrorActionPreference = 'Stop'
@@ -190,6 +201,10 @@ if ($cargoExit -ne 0) { throw "cargo build failed with exit code $cargoExit" }
 $exe = Join-Path $root 'target\release\h264-to-avi.exe'
 if (-not (Test-Path $exe)) { throw "$exe was not found" }
 Write-Host ''
+
+if ($Sign) {
+    & (Join-Path $PSScriptRoot 'sign.ps1') -Exe $exe
+}
 Write-Host "Done: $exe" -ForegroundColor Green
 
 if ($Package) {

@@ -402,6 +402,17 @@ Why these settings:
 - `-f avi` is explicit because output is written to a temporary `.part` file.
 - Subtitles and extra tracks are not mapped; AVI does not store them reliably.
 
+## Code signing
+
+The executable embeds an icon and Windows VERSIONINFO (product name, company,
+version, original filename). Maintainers can sign it with
+[scripts/sign.ps1](scripts/sign.ps1) using a PFX or an installed certificate
+thumbprint.
+
+Public releases require a trusted OV/EV code-signing certificate; a self-signed
+certificate is useful only for testing the pipeline and will not satisfy
+SmartScreen. See [docs/SIGNING.md](docs/SIGNING.md) for details.
+
 ## Build artifacts and releases
 
 `dist/` is intentionally ignored by Git. It contains FFmpeg DLLs larger than
