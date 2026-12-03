@@ -1,6 +1,6 @@
 [package]
 name = "h264-to-avi"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Windows GUI converter for H.264 (MP4/MKV) to AVI, built with Rust, egui and ez-ffmpeg"

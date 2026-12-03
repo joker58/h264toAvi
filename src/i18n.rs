@@ -11,10 +11,18 @@ pub enum Language {
     English,
     Spanish,
     Portuguese,
+    Russian,
+    German,
 }
 
 impl Language {
-    pub const ALL: [Self; 3] = [Self::English, Self::Spanish, Self::Portuguese];
+    pub const ALL: [Self; 5] = [
+        Self::English,
+        Self::Spanish,
+        Self::Portuguese,
+        Self::Russian,
+        Self::German,
+    ];
 
     /// Name shown in the language selector, written in that language.
     pub fn native_name(self) -> &'static str {
@@ -22,6 +30,8 @@ impl Language {
             Self::English => "English",
             Self::Spanish => "Español",
             Self::Portuguese => "Português",
+            Self::Russian => "Русский",
+            Self::German => "Deutsch",
         }
     }
 
@@ -31,6 +41,8 @@ impl Language {
             Self::English => "en",
             Self::Spanish => "es",
             Self::Portuguese => "pt",
+            Self::Russian => "ru",
+            Self::German => "de",
         }
     }
 
@@ -39,6 +51,8 @@ impl Language {
             "en" => Some(Self::English),
             "es" => Some(Self::Spanish),
             "pt" => Some(Self::Portuguese),
+            "ru" => Some(Self::Russian),
+            "de" => Some(Self::German),
             _ => None,
         }
     }
@@ -277,11 +291,129 @@ static PORTUGUESE: Strings = Strings {
     source_required: "Selecione primeiro um arquivo de origem e um destino.",
 };
 
+static RUSSIAN: Strings = Strings {
+    subtitle: "Перекодирование видео для старых плееров и устройств",
+    source_file: "Исходный файл",
+    no_file_selected: "Файл не выбран",
+    choose_file: "Выбрать файл…",
+    save_as: "Сохранить как",
+    no_output_selected: "Место сохранения не выбрано",
+    choose_location: "Выбрать место…",
+    supported_formats: "Поддерживаются MP4, MKV, MOV, M4V, H.264, TS. Можно перетащить файл в окно.",
+    video_codec: "Видеокодек",
+    audio_codec: "Аудиокодек",
+    quality: "Качество",
+    limit_bitrate: "Ограничивать битрейт по исходнику",
+    limit_bitrate_hint: "maxrate = битрейт видео исходника × 1,1. Если метаданные не содержат битрейт, он оценивается по размеру файла.",
+    copy_video: "Копировать видео без перекодирования",
+    copy_video_hint: "Видео не декодируется и не кодируется заново, поэтому размер остаётся близким к исходнику. H.264 в AVI и OpenDML могут не открыться в старом плеере.",
+    copy_mode_warning: "⚠ Режим копирования: видео не перекодируется, старый плеер может не открыть H.264 в AVI. Качество и лимит битрейта не применяются.",
+    avi_warning: "— устаревший контейнер. H.264 в AVI требует FourCC H264 и может не открыться в старом плеере; используйте MPEG-4 Part 2. AVI также ограничен по размеру/индексации (OpenDML), а субтитры и дополнительные дорожки в этот файл не переносятся.",
+    encoding_ellipsis: "Кодирование…",
+    convert: "Конвертировать",
+    convert_hint: "Ctrl+Enter или F5",
+    cancel: "Отмена",
+    open_folder: "Открыть папку",
+    select_source_status: "Выберите исходный файл",
+    initial_detail: "MP4/MKV с H.264 → AVI (H.264 + MP3). Можно перетащить файл в окно.",
+    file_selected_status: "Файл выбран",
+    file_selected_detail: "Проверьте имя выходного файла и нажмите «Конвертировать».",
+    analyzing_status: "Анализ файла…",
+    analyzing_detail: "FFmpeg проверяет контейнер и дорожки.",
+    converting_status: "Конвертация…",
+    converting_detail: "Перекодируем видео и аудио. Интерфейс остаётся отзывчивым.",
+    copying_detail: "Копируем видеопоток и перекодируем аудио.",
+    finalizing_status: "Финализация…",
+    finalizing_detail: "Дописываем индекс AVI и переносим готовый файл.",
+    done_status: "Готово",
+    error_status: "Ошибка",
+    cancelled_status: "Отменено",
+    cancelled_detail: "Конвертация остановлена; недописанный временный файл удалён.",
+    cancelling_status: "Отмена…",
+    cancelling_detail: "Останавливаем FFmpeg и удаляем недописанный файл.",
+    dialog_source_title: "Выберите исходное видео (H.264)",
+    dialog_h264_filter: "Видео H.264",
+    dialog_all_files: "Все файлы",
+    dialog_save_title: "Сохранить AVI как…",
+    dialog_avi_filter: "AVI видео",
+    processed_prefix: "Обработано:",
+    saved_prefix: "AVI сохранён:",
+    elapsed_label: "Время:",
+    quality_compact: "Компактно (CRF 26)",
+    quality_balanced: "Баланс (CRF 23)",
+    quality_high: "Высокое качество (CRF 20)",
+    video_h264_hint: "Лучшее качество. В AVI нужен FourCC H264; некоторые старые плееры могут не открыть файл.",
+    video_mpeg4_hint: "Максимальная совместимость со старыми AVI-плеерами ценой качества/сжатия.",
+    audio_mp3_hint: "Стерео 192 кбит/с, 48 кГц.",
+    audio_pcm_hint: "Стерео без потерь, 48 кГц. AVI будет в несколько раз больше.",
+    source_required: "Сначала выберите исходный файл и место сохранения.",
+};
+
+static GERMAN: Strings = Strings {
+    subtitle: "Videotranskodierung für ältere Player und Geräte",
+    source_file: "Quelldatei",
+    no_file_selected: "Keine Datei ausgewählt",
+    choose_file: "Datei wählen…",
+    save_as: "Speichern unter",
+    no_output_selected: "Kein Ziel ausgewählt",
+    choose_location: "Ziel wählen…",
+    supported_formats: "Unterstützt: MP4, MKV, MOV, M4V, H.264, TS. Sie können eine Datei in dieses Fenster ziehen.",
+    video_codec: "Videocodec",
+    audio_codec: "Audiocodec",
+    quality: "Qualität",
+    limit_bitrate: "Bitrate auf Quellniveau begrenzen",
+    limit_bitrate_hint: "maxrate = Video-Bitrate der Quelle × 1,1. Fehlt die Bitrate in den Metadaten, wird sie aus der Dateigröße geschätzt.",
+    copy_video: "Video ohne Neukodierung kopieren",
+    copy_video_hint: "Das Video wird nicht dekodiert oder neu kodiert, daher bleibt die Größe nahe an der Quelle. H.264 in AVI und OpenDML werden von älteren Playern möglicherweise nicht geöffnet.",
+    copy_mode_warning: "⚠ Kopiermodus: Das Video wird nicht neu kodiert; ein älterer Player öffnet H.264 in AVI möglicherweise nicht. Qualität und Bitratenlimit gelten nicht.",
+    avi_warning: "— ein veraltetes Containerformat. H.264 in AVI benötigt den FourCC H264 und wird von älteren Playern möglicherweise nicht geöffnet; verwenden Sie stattdessen MPEG-4 Part 2. AVI ist außerdem durch Größe/Indexierung (OpenDML) begrenzt, und Untertitel oder zusätzliche Spuren werden nicht in diese Datei übernommen.",
+    encoding_ellipsis: "Kodierung…",
+    convert: "Konvertieren",
+    convert_hint: "Strg+Enter oder F5",
+    cancel: "Abbrechen",
+    open_folder: "Ordner öffnen",
+    select_source_status: "Quelldatei auswählen",
+    initial_detail: "MP4/MKV mit H.264 → AVI (H.264 + MP3). Sie können eine Datei auch in das Fenster ziehen.",
+    file_selected_status: "Datei ausgewählt",
+    file_selected_detail: "Prüfen Sie den Ausgabenamen und klicken Sie auf Konvertieren.",
+    analyzing_status: "Datei wird analysiert…",
+    analyzing_detail: "FFmpeg prüft Container und Spuren.",
+    converting_status: "Konvertierung…",
+    converting_detail: "Video und Audio werden neu kodiert. Die Oberfläche bleibt reaktionsfähig.",
+    copying_detail: "Videostream wird kopiert und Audio neu kodiert.",
+    finalizing_status: "Abschluss…",
+    finalizing_detail: "AVI-Index wird geschrieben und die fertige Datei verschoben.",
+    done_status: "Fertig",
+    error_status: "Fehler",
+    cancelled_status: "Abgebrochen",
+    cancelled_detail: "Konvertierung gestoppt; die unvollständige temporäre Datei wurde entfernt.",
+    cancelling_status: "Wird abgebrochen…",
+    cancelling_detail: "FFmpeg wird gestoppt und die unvollständige Datei entfernt.",
+    dialog_source_title: "Quellvideo auswählen (H.264)",
+    dialog_h264_filter: "H.264-Video",
+    dialog_all_files: "Alle Dateien",
+    dialog_save_title: "AVI speichern unter…",
+    dialog_avi_filter: "AVI-Video",
+    processed_prefix: "Verarbeitet:",
+    saved_prefix: "AVI gespeichert:",
+    elapsed_label: "Dauer:",
+    quality_compact: "Kompakt (CRF 26)",
+    quality_balanced: "Ausgewogen (CRF 23)",
+    quality_high: "Hohe Qualität (CRF 20)",
+    video_h264_hint: "Beste Qualität. AVI benötigt den FourCC H264; einige ältere Player öffnen die Datei möglicherweise nicht.",
+    video_mpeg4_hint: "Maximale Kompatibilität mit älteren AVI-Playern auf Kosten von Qualität/Kompression.",
+    audio_mp3_hint: "Stereo 192 kbit/s, 48 kHz.",
+    audio_pcm_hint: "Verlustfreies Stereo, 48 kHz. Die AVI-Datei wird mehrere Male größer.",
+    source_required: "Wählen Sie zuerst eine Quelldatei und ein Ziel.",
+};
+
 /// Return the static string table for `language`.
 pub fn strings(language: Language) -> &'static Strings {
     match language {
         Language::English => &ENGLISH,
         Language::Spanish => &SPANISH,
         Language::Portuguese => &PORTUGUESE,
+        Language::Russian => &RUSSIAN,
+        Language::German => &GERMAN,
     }
 }

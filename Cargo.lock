@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "h264-to-avi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
  "env_logger",

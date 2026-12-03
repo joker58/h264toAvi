@@ -7,12 +7,26 @@ MP4/MKV/MOV/TS into the legacy AVI container. Built with **Rust**, **egui/eframe
 **rfd** and **ez-ffmpeg**, with a responsive GUI, typed FFmpeg progress, safe
 cancellation and a portable single-folder distribution.
 
-The UI is available in **English, Spanish and Portuguese (Brazil)** and can be
-switched at runtime from the language selector in the header. English is the
-default and primary language. A Russian translation of this document is
-available in [README.ru.md](README.ru.md).
+The UI is available in **English, Spanish, Portuguese (Brazil), Russian and
+German** and can be switched at runtime from the language selector in the
+header. English is the default and primary language. A Russian translation of
+this document is available in [README.ru.md](README.ru.md).
 
 ## Description
+
+### The best tool for DVR and dashcam H.264 videos with broken seeking
+
+Many files downloaded from video recorders, dashcams and CCTV systems are H.264
+streams with a missing, truncated or damaged index. The picture plays, but the
+player cannot seek, rewind or jump to a timestamp. **This application is the best
+tool for that job:** it rebuilds the container and its index by transcoding the
+video into AVI. Seeking, fast-forward and rewind work again, while the output
+stays compatible with older TVs, car head units and industrial players.
+
+The source is decoded sequentially and written into a fresh AVI file, so the
+broken index of the original does not carry over. If the H.264 stream is damaged
+beyond recovery, the app reports a clear error instead of producing a corrupt
+file.
 
 AVI is still required by some TVs, car head units, industrial systems and old
 media players, even though modern devices prefer MP4 or MKV. This project gives
@@ -37,7 +51,8 @@ run in `tokio::task::spawn_blocking`, progress is read from ez-ffmpeg's typed
 
 ## Features
 
-- Runtime interface language switch: **English**, **Español**, **Português**.
+- Runtime interface language switch: **English**, **Español**, **Português**,
+  **Русский**, **Deutsch**.
 - Native Windows file dialogs (`rfd`) and drag-and-drop.
 - Source formats: MP4, MKV, MOV, M4V, H.264, TS, M2TS.
 - Video: H.264 (libx264) or MPEG-4 Part 2 (mpeg4).
@@ -67,7 +82,7 @@ The portable Windows x64 build is published on GitHub Releases:
 
 **https://github.com/joker58/h264toAvi/releases/latest**
 
-Current release: **0.4.0** with English, Spanish and Portuguese UI.
+Current release: **0.5.0** with English, Spanish, Portuguese, Russian and German UI.
 
 The archive contains:
 
@@ -97,6 +112,14 @@ For the smallest file at a given quality, use **Compact** and keep the bitrate
 cap enabled. For a file close to the source size, enable
 **Copy video without re-encoding** and accept the compatibility trade-off.
 
+The initial language can also be selected from the command line:
+
+```powershell
+H264toAVI.exe --lang de "D:\video.mp4"
+```
+
+Language codes: `en`, `es`, `pt`, `ru`, `de`.
+
 ## Interface language
 
 Use the selector in the top-right corner to switch the interface at runtime:
@@ -104,6 +127,8 @@ Use the selector in the top-right corner to switch the interface at runtime:
 - **English** (default and primary language)
 - **Español** (Spanish)
 - **Português** (Brazilian Portuguese)
+- **Русский** (Russian)
+- **Deutsch** (German)
 
 The switch applies immediately to labels, tooltips, dialogs, status messages,
 progress details and error messages. The selection is remembered for the
@@ -112,6 +137,10 @@ current session.
 | Español | Português |
 |---|---|
 | ![Spanish interface](docs/screenshot-es.png) | ![Portuguese interface](docs/screenshot-pt.png) |
+
+| Русский | Deutsch |
+|---|---|
+| ![Russian interface](docs/screenshot-ru.png) | ![German interface](docs/screenshot-de.png) |
 
 Translations live in `src/i18n.rs`; error localization lives in `src/error.rs`.
 To add another language, add a variant to `Language`, a `Strings` table and the

@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+use h264_to_avi::i18n::Language;
 use h264_to_avi::ui;
 
 fn main() -> eframe::Result<()> {
@@ -36,17 +37,37 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    // Optional argument: a source video path. Useful for testing and future
-    // file associations; flags (`--...`) are ignored.
-    let initial_input = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .filter(|path| !path.to_string_lossy().starts_with("--"));
+    // Optional arguments:
+    //   H264toAVI.exe "D:\video.mp4"
+    //   H264toAVI.exe --lang de "D:\video.mp4"
+    // The source path is useful for file associations; --lang selects the
+    // initial UI language (en, es, pt, ru, de).
+    let mut initial_input = None;
+    let mut initial_language = Language::default();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let value = arg.to_string_lossy();
+        if value == "--lang" {
+            if let Some(code) = args.next()
+                && let Some(language) = Language::from_code(&code.to_string_lossy())
+            {
+                initial_language = language;
+            }
+        } else if !value.starts_with("--") && initial_input.is_none() {
+            initial_input = Some(PathBuf::from(arg));
+        }
+    }
 
     eframe::run_native(
         "H.264 → AVI",
         native_options,
-        Box::new(move |cc| Ok(Box::new(ui::ConverterApp::new(cc, initial_input)))),
+        Box::new(move |cc| {
+            Ok(Box::new(ui::ConverterApp::new(
+                cc,
+                initial_input,
+                initial_language,
+            )))
+        }),
     )
 }
 

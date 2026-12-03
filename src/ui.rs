@@ -72,7 +72,11 @@ pub struct ConverterApp {
 impl ConverterApp {
     /// `initial_input` comes from argv: `H264toAVI.exe video.mp4` (or a file
     /// association) pre-fills the source path.
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_input: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_input: Option<PathBuf>,
+        initial_language: Language,
+    ) -> Self {
         install_windows_font(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
 
@@ -88,7 +92,7 @@ impl ConverterApp {
             quality: QualityProfile::default(),
             limit_bitrate: true,
             copy_video: false,
-            language: Language::default(),
+            language: initial_language,
             state: UiState::Idle,
             stage: Stage::Analyzing,
             status: String::new(),
