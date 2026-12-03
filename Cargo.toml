@@ -1,0 +1,45 @@
+[package]
+name = "h264-to-avi"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Windows GUI-конвертер H.264 (MP4/MKV) в AVI на Rust + egui + ez-ffmpeg"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Статическая линковка FFmpeg: cargo build --release --features static-ffmpeg.
+# Требует FFmpeg, собранный с тем же CRT (/MD), например vcpkg x64-windows-static-md.
+static-ffmpeg = ["ez-ffmpeg/static"]
+
+[dependencies]
+# GUI: eframe/egui. Отключаем wgpu и Linux-бэкенды, оставляем лёгкий OpenGL (glow)
+# и встроенные шрифты. Для Windows этого достаточно.
+eframe = { version = "=0.33.0", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+] }
+
+# Нативные диалоги Windows (IFileOpenDialog / IFileSaveDialog).
+rfd = { version = "=0.15.4", default-features = false, features = ["common-controls-v6"] }
+
+# Безопасная обёртка над libav* (FFmpeg). Ссылается на системные/поставляемые
+# библиотеки FFmpeg; CLI-утилита ffmpeg.exe при этом не нужна.
+ez-ffmpeg = "=0.20.0"
+
+# Асинхронный рантайм: сама конвертация выполняется в tokio::task::spawn_blocking,
+# а прогресс/результат передаются в UI через std::sync::mpsc.
+tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
+
+# Логи FFmpeg/приложения (в release консоли нет, но RUST_LOG можно перенаправить).
+env_logger = "=0.11.12"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+# panic = "abort" НЕ ставим: в фоновой задаче используется catch_unwind,
+# чтобы паника не оставляла GUI в состоянии «Конвертация...» навсегда.
