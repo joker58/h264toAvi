@@ -7,8 +7,10 @@ MP4/MKV/MOV/TS into the legacy AVI container. Built with **Rust**, **egui/eframe
 **rfd** and **ez-ffmpeg**, with a responsive GUI, typed FFmpeg progress, safe
 cancellation and a portable single-folder distribution.
 
-The UI and documentation are primarily English. A Russian translation of this
-document is available in [README.ru.md](README.ru.md).
+The UI is available in **English, Spanish and Portuguese (Brazil)** and can be
+switched at runtime from the language selector in the header. English is the
+default and primary language. A Russian translation of this document is
+available in [README.ru.md](README.ru.md).
 
 ## Description
 
@@ -35,6 +37,7 @@ run in `tokio::task::spawn_blocking`, progress is read from ez-ffmpeg's typed
 
 ## Features
 
+- Runtime interface language switch: **English**, **Español**, **Português**.
 - Native Windows file dialogs (`rfd`) and drag-and-drop.
 - Source formats: MP4, MKV, MOV, M4V, H.264, TS, M2TS.
 - Video: H.264 (libx264) or MPEG-4 Part 2 (mpeg4).
@@ -64,6 +67,8 @@ The portable Windows x64 build is published on GitHub Releases:
 
 **https://github.com/joker58/h264toAvi/releases/latest**
 
+Current release: **0.4.0** with English, Spanish and Portuguese UI.
+
 The archive contains:
 
 - `H264toAVI.exe`
@@ -91,6 +96,26 @@ Do not move the executable away from its DLLs.
 For the smallest file at a given quality, use **Compact** and keep the bitrate
 cap enabled. For a file close to the source size, enable
 **Copy video without re-encoding** and accept the compatibility trade-off.
+
+## Interface language
+
+Use the selector in the top-right corner to switch the interface at runtime:
+
+- **English** (default and primary language)
+- **Español** (Spanish)
+- **Português** (Brazilian Portuguese)
+
+The switch applies immediately to labels, tooltips, dialogs, status messages,
+progress details and error messages. The selection is remembered for the
+current session.
+
+| Español | Português |
+|---|---|
+| ![Spanish interface](docs/screenshot-es.png) | ![Portuguese interface](docs/screenshot-pt.png) |
+
+Translations live in `src/i18n.rs`; error localization lives in `src/error.rs`.
+To add another language, add a variant to `Language`, a `Strings` table and the
+corresponding error messages.
 
 ## Quality and bitrate control
 
@@ -157,8 +182,9 @@ so a previous AVI is only replaced after the new file is complete.
 │  ├─ main.rs       — entry point, window/icon/logger setup
 │  ├─ lib.rs        — library exports for tests and headless reuse
 │  ├─ ui.rs         — egui UI, dialogs, progress rendering
+│  ├─ i18n.rs       — English/Spanish/Portuguese string tables
 │  ├─ converter.rs  — ez-ffmpeg pipeline, progress, cancellation
-│  └─ error.rs      — typed errors and English messages
+│  └─ error.rs      — typed, localized error messages
 ├─ tests/convert.rs — real transcoding integration tests
 ├─ scripts/
 │  ├─ build.ps1     — MSVC/SDK/libclang/FFmpeg-aware build

@@ -124,7 +124,7 @@ fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
         for event in runner.poll() {
             match event {
                 Event::Finished { output, .. } => result = Some(Ok(output)),
-                Event::Failed(message) => result = Some(Err(message)),
+                Event::Failed(error) => result = Some(Err(error.to_string())),
                 Event::Cancelled => result = Some(Err("cancelled".to_owned())),
                 Event::Stage(_) | Event::Progress(_) => {}
             }

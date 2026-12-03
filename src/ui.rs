@@ -15,6 +15,8 @@ use crate::converter::{
     AudioCodec, ConversionRunner, Event, Job, ProgressInfo, QualityProfile,
     SUPPORTED_INPUT_EXTENSIONS, Stage, VideoCodec,
 };
+use crate::error::AppError;
+use crate::i18n::{Language, Strings, strings};
 
 const ACCENT: Color32 = Color32::from_rgb(245, 166, 35);
 const ACCENT_DARK: Color32 = Color32::from_rgb(28, 25, 20);
@@ -53,13 +55,18 @@ pub struct ConverterApp {
     quality: QualityProfile,
     limit_bitrate: bool,
     copy_video: bool,
+    language: Language,
     state: UiState,
+    stage: Stage,
     status: String,
     detail: String,
     progress: f32,
     progress_known: bool,
+    last_progress: Option<ProgressInfo>,
     result: Option<PathBuf>,
     elapsed: Option<Duration>,
+    error: Option<AppError>,
+    cancelling: bool,
 }
 
 impl ConverterApp {
@@ -81,15 +88,18 @@ impl ConverterApp {
             quality: QualityProfile::default(),
             limit_bitrate: true,
             copy_video: false,
+            language: Language::default(),
             state: UiState::Idle,
-            status: "Select a source file".to_owned(),
-            detail:
-                "MP4/MKV with H.264 → AVI (H.264 + MP3). You can also drop a file onto the window."
-                    .to_owned(),
+            stage: Stage::Analyzing,
+            status: String::new(),
+            detail: String::new(),
             progress: 0.0,
             progress_known: true,
+            last_progress: None,
             result: None,
             elapsed: None,
+            error: None,
+            cancelling: false,
         };
 
         if let Some(path) = initial_input {
@@ -105,44 +115,33 @@ impl ConverterApp {
             match event {
                 Event::Stage(stage) => {
                     if self.state == UiState::Running {
-                        self.status = stage_title(stage).to_owned();
-                        self.detail = if stage == Stage::Encoding && self.copy_video {
-                            "Copying the video stream and re-encoding audio.".to_owned()
-                        } else {
-                            stage_detail(stage).to_owned()
-                        };
+                        self.stage = stage;
                     }
                 }
                 Event::Progress(info) => {
                     if self.state == UiState::Running {
+                        self.last_progress = Some(info.clone());
                         self.apply_progress(info);
                     }
                 }
                 Event::Finished { output, elapsed } => {
                     self.state = UiState::Done;
-                    self.status = "Done".to_owned();
-                    self.detail = format!(
-                        "AVI saved: {}\nElapsed: {}",
-                        output.display(),
-                        format_duration(elapsed)
-                    );
+                    self.cancelling = false;
                     self.progress = 1.0;
                     self.progress_known = true;
                     self.result = Some(output);
                     self.elapsed = Some(elapsed);
                 }
-                Event::Failed(message) => {
+                Event::Failed(error) => {
                     self.state = UiState::Failed;
-                    self.status = "Error".to_owned();
-                    self.detail = message;
+                    self.cancelling = false;
+                    self.error = Some(error);
                     self.progress = 0.0;
                     self.progress_known = true;
                 }
                 Event::Cancelled => {
                     self.state = UiState::Cancelled;
-                    self.status = "Cancelled".to_owned();
-                    self.detail =
-                        "Conversion stopped; the incomplete temporary file was removed.".to_owned();
+                    self.cancelling = false;
                     self.progress = 0.0;
                     self.progress_known = true;
                 }
@@ -162,23 +161,79 @@ impl ConverterApp {
             // Show 100% only after a successful wait() and rename.
             self.progress = (percent / 100.0).clamp(0.0, 0.995);
         }
+    }
 
-        let mut parts = Vec::new();
-        match info.total {
-            Some(total) => parts.push(format!(
-                "{} / {}",
-                format_duration(info.out_time),
-                format_duration(total)
-            )),
-            None => parts.push(format!("Processed: {}", format_duration(info.out_time))),
+    /// Rebuild status and detail for the active language. Called every frame,
+    /// so switching languages updates running jobs immediately.
+    fn refresh_texts(&mut self) {
+        let s = strings(self.language);
+        match self.state {
+            UiState::Idle => {
+                if self.input.is_some() {
+                    self.status = s.file_selected_status.to_owned();
+                    self.detail = s.file_selected_detail.to_owned();
+                } else {
+                    self.status = s.select_source_status.to_owned();
+                    self.detail = s.initial_detail.to_owned();
+                }
+            }
+            UiState::Running => {
+                if self.cancelling {
+                    self.status = s.cancelling_status.to_owned();
+                    self.detail = s.cancelling_detail.to_owned();
+                    return;
+                }
+                self.status = match self.stage {
+                    Stage::Analyzing => s.analyzing_status,
+                    Stage::Encoding => s.converting_status,
+                    Stage::Finalizing => s.finalizing_status,
+                }
+                .to_owned();
+                self.detail = match self.stage {
+                    Stage::Analyzing => s.analyzing_detail.to_owned(),
+                    Stage::Finalizing => s.finalizing_detail.to_owned(),
+                    Stage::Encoding => {
+                        if let Some(progress) = self.last_progress.as_ref() {
+                            progress_detail(progress, s)
+                        } else if self.copy_video {
+                            s.copying_detail.to_owned()
+                        } else {
+                            s.converting_detail.to_owned()
+                        }
+                    }
+                };
+            }
+            UiState::Done => {
+                self.status = s.done_status.to_owned();
+                if let Some(path) = self.result.as_ref() {
+                    let elapsed = self
+                        .elapsed
+                        .map(format_duration)
+                        .unwrap_or_else(|| "—".to_owned());
+                    self.detail = format!(
+                        "{} {}\n{} {}",
+                        s.saved_prefix,
+                        path.display(),
+                        s.elapsed_label,
+                        elapsed
+                    );
+                } else {
+                    self.detail.clear();
+                }
+            }
+            UiState::Failed => {
+                self.status = s.error_status.to_owned();
+                self.detail = self
+                    .error
+                    .as_ref()
+                    .map(|error| error.localized(self.language))
+                    .unwrap_or_default();
+            }
+            UiState::Cancelled => {
+                self.status = s.cancelled_status.to_owned();
+                self.detail = s.cancelled_detail.to_owned();
+            }
         }
-        if let Some(speed) = info.speed {
-            parts.push(format!("{speed:.2}×"));
-        }
-        if let Some(fps) = info.fps {
-            parts.push(format!("{fps:.1} fps"));
-        }
-        self.detail = parts.join("  ·  ");
     }
 
     fn set_input(&mut self, path: PathBuf) {
@@ -195,12 +250,14 @@ impl ConverterApp {
         self.output = Some(suggested);
 
         self.state = UiState::Idle;
-        self.status = "File selected".to_owned();
-        self.detail = "Review the output name and click Convert.".to_owned();
+        self.stage = Stage::Analyzing;
         self.progress = 0.0;
         self.progress_known = true;
+        self.last_progress = None;
         self.result = None;
         self.elapsed = None;
+        self.error = None;
+        self.cancelling = false;
     }
 
     fn set_output(&mut self, path: PathBuf) {
@@ -212,23 +269,26 @@ impl ConverterApp {
         self.output = Some(path);
         if self.state.is_terminal() {
             self.state = UiState::Idle;
-            self.status = "Ready to convert".to_owned();
-            self.detail = "Click Convert to start.".to_owned();
+            self.stage = Stage::Analyzing;
             self.progress = 0.0;
             self.progress_known = true;
+            self.last_progress = None;
             self.result = None;
             self.elapsed = None;
+            self.error = None;
+            self.cancelling = false;
         }
     }
 
     fn pick_input(&mut self) {
+        let s = strings(self.language);
         let mut dialog = FileDialog::new()
-            .set_title("Select a source video (H.264)")
+            .set_title(s.dialog_source_title)
             .add_filter(
-                "H.264 video",
+                s.dialog_h264_filter,
                 &["mp4", "mkv", "mov", "m4v", "h264", "264", "ts", "m2ts"],
             )
-            .add_filter("All files", &["*"]);
+            .add_filter(s.dialog_all_files, &["*"]);
         if let Some(dir) = self
             .input
             .as_ref()
@@ -248,9 +308,10 @@ impl ConverterApp {
             .clone()
             .or_else(|| self.input.as_ref().map(|path| suggested_output(path)));
 
+        let s = strings(self.language);
         let mut dialog = FileDialog::new()
-            .set_title("Save AVI as…")
-            .add_filter("AVI video", &["avi"]);
+            .set_title(s.dialog_save_title)
+            .add_filter(s.dialog_avi_filter, &["avi"]);
 
         if let Some(path) = suggestion.as_ref() {
             if let Some(parent) = path.parent().filter(|path| path.is_dir()) {
@@ -269,8 +330,7 @@ impl ConverterApp {
     fn start_conversion(&mut self) {
         let (Some(input), Some(output)) = (self.input.clone(), self.output.clone()) else {
             self.state = UiState::Failed;
-            self.status = "Error".to_owned();
-            self.detail = "Select a source file and an output location first.".to_owned();
+            self.error = Some(AppError::MissingSelection);
             return;
         };
 
@@ -287,17 +347,18 @@ impl ConverterApp {
         match self.runner.start(job) {
             Ok(()) => {
                 self.state = UiState::Running;
-                self.status = "Analyzing file…".to_owned();
-                self.detail = "FFmpeg is checking the container and streams.".to_owned();
+                self.stage = Stage::Analyzing;
+                self.cancelling = false;
                 self.progress = 0.0;
                 self.progress_known = true;
+                self.last_progress = None;
                 self.result = None;
                 self.elapsed = None;
+                self.error = None;
             }
             Err(error) => {
                 self.state = UiState::Failed;
-                self.status = "Error".to_owned();
-                self.detail = error.to_string();
+                self.error = Some(error);
             }
         }
     }
@@ -331,7 +392,8 @@ impl ConverterApp {
         clicked
     }
 
-    fn show_header(&self, ui: &mut egui::Ui) {
+    fn show_header(&mut self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
@@ -340,24 +402,36 @@ impl ConverterApp {
                         .strong()
                         .color(Color32::from_rgb(240, 242, 245)),
                 );
-                ui.label(
-                    RichText::new("Video transcoding for older players and devices")
-                        .size(13.0)
-                        .color(MUTED),
-                );
+                ui.label(RichText::new(s.subtitle).size(13.0).color(MUTED));
+            });
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("language_selector")
+                    .width(125.0)
+                    .selected_text(self.language.native_name())
+                    .show_ui(ui, |ui| {
+                        for language in Language::ALL {
+                            ui.selectable_value(
+                                &mut self.language,
+                                language,
+                                language.native_name(),
+                            );
+                        }
+                    });
             });
         });
         ui.add_space(8.0);
     }
 
     fn show_files(&mut self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         let busy = self.runner.is_busy();
         if Self::path_row(
             ui,
-            "Source file",
+            s.source_file,
             &mut self.input_text,
-            "No file selected",
-            "Choose file…",
+            s.no_file_selected,
+            s.choose_file,
             !busy,
         ) {
             self.pick_input();
@@ -366,31 +440,26 @@ impl ConverterApp {
         ui.add_space(4.0);
         if Self::path_row(
             ui,
-            "Save as",
+            s.save_as,
             &mut self.output_text,
-            "No output location selected",
-            "Choose location…",
+            s.no_output_selected,
+            s.choose_location,
             !busy,
         ) {
             self.pick_output();
         }
 
-        ui.label(
-            RichText::new(
-                "Supported: MP4, MKV, MOV, M4V, H.264, TS. You can drag a file onto this window.",
-            )
-            .size(12.0)
-            .color(MUTED),
-        );
+        ui.label(RichText::new(s.supported_formats).size(12.0).color(MUTED));
     }
 
     fn show_codecs(&mut self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         let busy = self.runner.is_busy();
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.copy_video, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Video codec").strong());
+                        ui.label(RichText::new(s.video_codec).strong());
                         egui::ComboBox::from_id_salt("video_codec")
                             .width(195.0)
                             .selected_text(self.video.label())
@@ -412,7 +481,7 @@ impl ConverterApp {
                 ui.add_space(12.0);
 
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Audio codec").strong());
+                    ui.label(RichText::new(s.audio_codec).strong());
                     egui::ComboBox::from_id_salt("audio_codec")
                         .width(180.0)
                         .selected_text(self.audio.label())
@@ -434,10 +503,10 @@ impl ConverterApp {
 
                 ui.add_enabled_ui(!self.copy_video, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Quality").strong());
+                        ui.label(RichText::new(s.quality).strong());
                         egui::ComboBox::from_id_salt("quality_profile")
                             .width(195.0)
-                            .selected_text(self.quality.label())
+                            .selected_text(quality_label(self.quality, s))
                             .show_ui(ui, |ui| {
                                 for profile in [
                                     QualityProfile::Compact,
@@ -447,7 +516,7 @@ impl ConverterApp {
                                     ui.selectable_value(
                                         &mut self.quality,
                                         profile,
-                                        profile.label(),
+                                        quality_label(profile, s),
                                     );
                                 }
                             });
@@ -458,33 +527,28 @@ impl ConverterApp {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!self.copy_video, |ui| {
-                    ui.checkbox(&mut self.limit_bitrate, "Limit bitrate to source")
-                        .on_hover_text(
-                            "maxrate = source video bitrate × 1.1. \
-                         If the metadata has no bitrate, it is estimated from the file size.",
-                        );
+                    ui.checkbox(&mut self.limit_bitrate, s.limit_bitrate)
+                        .on_hover_text(s.limit_bitrate_hint);
                 });
                 ui.add_space(10.0);
-                ui.checkbox(&mut self.copy_video, "Copy video without re-encoding")
-                    .on_hover_text(
-                        "The video is not decoded or re-encoded, so the size stays close \
-                     to the source. H.264 in AVI and OpenDML may not open in older players.",
-                    );
+                ui.checkbox(&mut self.copy_video, s.copy_video)
+                    .on_hover_text(s.copy_video_hint);
             });
 
             ui.add_space(1.0);
             if self.copy_video {
-                ui.label(
-                    RichText::new(
-                        "⚠ Copy mode: the video is not re-encoded and an older player may \
-                         not open H.264 in AVI. Quality and bitrate limits do not apply.",
-                    )
-                    .size(12.0)
-                    .color(ACCENT),
-                );
+                ui.label(RichText::new(s.copy_mode_warning).size(12.0).color(ACCENT));
             } else {
+                let video_hint = match self.video {
+                    VideoCodec::H264 => s.video_h264_hint,
+                    VideoCodec::Mpeg4 => s.video_mpeg4_hint,
+                };
+                let audio_hint = match self.audio {
+                    AudioCodec::Mp3 => s.audio_mp3_hint,
+                    AudioCodec::Pcm => s.audio_pcm_hint,
+                };
                 ui.label(
-                    RichText::new(format!("{}  {}", self.video.hint(), self.audio.hint()))
+                    RichText::new(format!("{video_hint}  {audio_hint}"))
                         .size(12.0)
                         .color(MUTED),
                 );
@@ -493,6 +557,7 @@ impl ConverterApp {
     }
 
     fn show_warning(&self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         egui::Frame::new()
             .fill(WARN_BG)
             .corner_radius(egui::CornerRadius::same(8))
@@ -502,20 +567,16 @@ impl ConverterApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("AVI").strong().color(ACCENT));
                     ui.label(
-                        RichText::new(
-                            "— a legacy container. H.264 in AVI requires the H264 FourCC and \
-                             may not open in older players; use MPEG-4 Part 2 instead. AVI is \
-                             also limited by size/indexing (OpenDML), and subtitles or extra \
-                             tracks are not carried into this file.",
-                        )
-                        .size(12.0)
-                        .color(Color32::from_rgb(228, 205, 160)),
+                        RichText::new(s.avi_warning)
+                            .size(12.0)
+                            .color(Color32::from_rgb(228, 205, 160)),
                     );
                 });
             });
     }
 
     fn show_progress(&mut self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         let busy = self.runner.is_busy();
         let color = match self.state {
             UiState::Done => OK,
@@ -553,7 +614,7 @@ impl ConverterApp {
         bar = if self.progress_known {
             bar.show_percentage()
         } else {
-            bar.text("Encoding…").animate(busy)
+            bar.text(s.encoding_ellipsis).animate(busy)
         };
         ui.add(bar);
 
@@ -570,37 +631,37 @@ impl ConverterApp {
     }
 
     fn show_actions(&mut self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
         let busy = self.runner.is_busy();
         let can_start = !busy && self.input.is_some() && self.output.is_some();
 
         ui.horizontal(|ui| {
-            let button = egui::Button::new(RichText::new("Convert").strong().color(ACCENT_DARK))
+            let button = egui::Button::new(RichText::new(s.convert).strong().color(ACCENT_DARK))
                 .fill(ACCENT)
                 .min_size(egui::vec2(190.0, 38.0))
                 .corner_radius(egui::CornerRadius::same(7));
 
             let start_button = ui.add_enabled(can_start, button);
-            if start_button.on_hover_text("Ctrl+Enter or F5").clicked() {
+            if start_button.on_hover_text(s.convert_hint).clicked() {
                 self.start_conversion();
             }
 
             if busy {
                 if ui
                     .add(
-                        egui::Button::new("Cancel")
+                        egui::Button::new(s.cancel)
                             .min_size(egui::vec2(110.0, 38.0))
                             .corner_radius(egui::CornerRadius::same(7)),
                     )
                     .clicked()
                 {
                     self.runner.cancel();
-                    self.status = "Cancelling…".to_owned();
-                    self.detail = "Stopping FFmpeg and removing the incomplete file.".to_owned();
+                    self.cancelling = true;
                 }
             } else if self.state == UiState::Done
                 && ui
                     .add(
-                        egui::Button::new("Open folder")
+                        egui::Button::new(s.open_folder)
                             .min_size(egui::vec2(140.0, 38.0))
                             .corner_radius(egui::CornerRadius::same(7)),
                     )
@@ -663,8 +724,7 @@ impl eframe::App for ConverterApp {
         }
         if self.runner.is_busy() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.runner.cancel();
-            self.status = "Cancelling…".to_owned();
-            self.detail = "Stopping FFmpeg and removing the incomplete file.".to_owned();
+            self.cancelling = true;
         }
 
         egui::CentralPanel::default()
@@ -675,6 +735,7 @@ impl eframe::App for ConverterApp {
             )
             .show(ctx, |ui| {
                 self.show_header(ui);
+                self.refresh_texts();
                 self.show_files(ui);
                 ui.add_space(6.0);
                 self.show_codecs(ui);
@@ -696,20 +757,35 @@ impl eframe::App for ConverterApp {
     }
 }
 
-fn stage_title(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Analyzing => "Analyzing file…",
-        Stage::Encoding => "Converting…",
-        Stage::Finalizing => "Finalizing…",
+fn quality_label(profile: QualityProfile, s: &Strings) -> &'static str {
+    match profile {
+        QualityProfile::Compact => s.quality_compact,
+        QualityProfile::Balanced => s.quality_balanced,
+        QualityProfile::High => s.quality_high,
     }
 }
 
-fn stage_detail(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Analyzing => "FFmpeg is checking the container and streams.",
-        Stage::Encoding => "Re-encoding video and audio. The UI stays responsive.",
-        Stage::Finalizing => "Writing the AVI index and moving the completed file.",
+fn progress_detail(info: &ProgressInfo, s: &Strings) -> String {
+    let mut parts = Vec::new();
+    match info.total {
+        Some(total) => parts.push(format!(
+            "{} / {}",
+            format_duration(info.out_time),
+            format_duration(total)
+        )),
+        None => parts.push(format!(
+            "{} {}",
+            s.processed_prefix,
+            format_duration(info.out_time)
+        )),
     }
+    if let Some(speed) = info.speed {
+        parts.push(format!("{speed:.2}×"));
+    }
+    if let Some(fps) = info.fps {
+        parts.push(format!("{fps:.1} fps"));
+    }
+    parts.join("  ·  ")
 }
 
 fn suggested_output(input: &Path) -> PathBuf {

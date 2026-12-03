@@ -40,7 +40,7 @@ Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $ou
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $outDir 'LICENSE.txt') -ErrorAction SilentlyContinue
 $docsOut = Join-Path $outDir 'docs'
 New-Item -ItemType Directory -Force -Path $docsOut | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'docs\screenshot.png') -Destination (Join-Path $docsOut 'screenshot.png') -ErrorAction SilentlyContinue
+Copy-Item -Path (Join-Path $root 'docs\*.png') -Destination $docsOut -ErrorAction SilentlyContinue
 
 # ez-ffmpeg links all seven libraries, so their DLLs must sit next to the exe
 # (or be on PATH). Names are versioned, so copy them by pattern.

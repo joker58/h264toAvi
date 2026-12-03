@@ -204,7 +204,7 @@ pub enum Event {
     Stage(Stage),
     Progress(ProgressInfo),
     Finished { output: PathBuf, elapsed: Duration },
-    Failed(String),
+    Failed(AppError),
     Cancelled,
 }
 
@@ -297,10 +297,10 @@ impl ConversionRunner {
                     elapsed: summary.elapsed,
                 },
                 Ok(Err(error)) if error.is_cancelled() => Event::Cancelled,
-                Ok(Err(error)) => Event::Failed(error.to_string()),
-                Err(join_error) => {
-                    Event::Failed(format!("the background thread failed: {join_error}"))
-                }
+                Ok(Err(error)) => Event::Failed(error),
+                Err(join_error) => Event::Failed(AppError::Internal(format!(
+                    "the background thread failed: {join_error}"
+                ))),
             };
             // If the UI is already gone, send() simply returns Err; ignore it.
             let _ = tx.send(event);
@@ -336,9 +336,9 @@ impl ConversionRunner {
         if disconnected {
             if self.busy {
                 self.busy = false;
-                events.push(Event::Failed(
+                events.push(Event::Failed(AppError::Internal(
                     "the background thread stopped without a result".to_owned(),
-                ));
+                )));
             }
             self.receiver = None;
         }
