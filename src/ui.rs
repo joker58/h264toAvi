@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, FontFamily, FontId, Layout, RichText, TextStyle};
 use rfd::FileDialog;
@@ -17,6 +17,7 @@ use crate::converter::{
 };
 use crate::error::AppError;
 use crate::i18n::{Language, Strings, strings};
+use crate::logging;
 
 const ACCENT: Color32 = Color32::from_rgb(245, 166, 35);
 const ACCENT_DARK: Color32 = Color32::from_rgb(28, 25, 20);
@@ -67,6 +68,9 @@ pub struct ConverterApp {
     elapsed: Option<Duration>,
     error: Option<AppError>,
     cancelling: bool,
+    log_path: PathBuf,
+    smoke_test: bool,
+    started: Instant,
 }
 
 impl ConverterApp {
@@ -76,6 +80,8 @@ impl ConverterApp {
         cc: &eframe::CreationContext<'_>,
         initial_input: Option<PathBuf>,
         initial_language: Language,
+        log_path: PathBuf,
+        smoke_test: bool,
     ) -> Self {
         install_windows_font(&cc.egui_ctx);
         configure_style(&cc.egui_ctx);
@@ -104,6 +110,9 @@ impl ConverterApp {
             elapsed: None,
             error: None,
             cancelling: false,
+            log_path,
+            smoke_test,
+            started: Instant::now(),
         };
 
         if let Some(path) = initial_input {
@@ -678,6 +687,12 @@ impl ConverterApp {
     }
 
     fn show_footer(&self, ui: &mut egui::Ui) {
+        let s = strings(self.language);
+        let log_path = self.log_path.clone();
+        let last_error = self
+            .error
+            .as_ref()
+            .map(|error| error.localized(self.language));
         ui.add_space(2.0);
         ui.separator();
         ui.horizontal(|ui| {
@@ -687,6 +702,17 @@ impl ConverterApp {
                     .color(MUTED),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button(s.diagnostics)
+                    .on_hover_text(s.diagnostics_hint)
+                    .clicked()
+                {
+                    let mut text = logging::diagnostics(&log_path, last_error.as_deref());
+                    text.push_str("\n--- log tail ---\n");
+                    text.push_str(&logging::log_tail(&log_path));
+                    ui.ctx().copy_text(text);
+                    open_in_explorer(&log_path);
+                }
                 ui.label(
                     RichText::new(format!(
                         "FFmpeg linked · {}",
@@ -703,6 +729,16 @@ impl ConverterApp {
 impl eframe::App for ConverterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_events(ctx);
+
+        if self.smoke_test {
+            if self.started.elapsed() > Duration::from_secs(2) {
+                log::info!("smoke test window is ready; closing");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            // egui otherwise sleeps after the first frame without input.
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
 
         // Drag-and-drop is convenient but must not interfere with a running job.
         if !self.runner.is_busy()

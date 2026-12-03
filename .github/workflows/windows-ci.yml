@@ -1,0 +1,141 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and test on clean Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Ensure LLVM/libclang
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files\LLVM\bin\libclang.dll')) {
+            choco install llvm -y --no-progress
+          }
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure bindgen MSVC headers
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+          if (-not $vs) { throw 'Visual Studio with MSVC was not found.' }
+
+          $msvc = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
+            Sort-Object Name -Descending | Select-Object -First 1
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
+          $sdk = Get-ChildItem $sdkRoot -Directory |
+            Where-Object { $_.Name -match '^10\.' } |
+            Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $msvc -or -not $sdk) { throw 'MSVC or Windows SDK was not found.' }
+
+          $clangArgs = "--target=x86_64-pc-windows-msvc -I`"$($msvc.FullName)\include`""
+          foreach ($part in 'ucrt', 'shared', 'um', 'winrt') {
+            $clangArgs += " -I`"$(Join-Path $sdk.FullName $part)`""
+          }
+          "BINDGEN_EXTRA_CLANG_ARGS=$clangArgs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Download pinned FFmpeg and verify SHA-256
+        shell: pwsh
+        env:
+          FFMPEG_URL: https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build-shared.7z
+          FFMPEG_SHA256: 6BC6F09CD4379ED914489728044C1E0115861A9D47F7A1C07D71B8BEC02708D7
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.1-full_build-shared.7z'
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $archive -UseBasicParsing
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($hash -ne $env:FFMPEG_SHA256) {
+            throw "FFmpeg SHA-256 mismatch: $hash"
+          }
+
+          $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+          if (-not $sevenZip) {
+            choco install 7zip -y --no-progress
+            if (Test-Path 'C:\Program Files\7-Zip\7z.exe') {
+              $sevenZip = Get-Command 'C:\Program Files\7-Zip\7z.exe'
+            }
+          }
+          if (-not $sevenZip) { throw '7-Zip was not found.' }
+
+          $extract = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          & $sevenZip.Source x $archive "-o$extract" -y | Out-Null
+          $root = Get-ChildItem $extract -Directory | Select-Object -First 1
+          if (-not $root) { throw 'The FFmpeg archive did not contain a root folder.' }
+
+          "FFMPEG_DIR=$($root.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FFMPEG_BIN=$($root.FullName)\bin\ffmpeg.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FFPROBE_BIN=$($root.FullName)\bin\ffprobe.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$($root.FullName)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Check formatting
+        shell: pwsh
+        run: cargo fmt --check
+
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Integration tests
+        shell: pwsh
+        run: cargo test -- --nocapture
+
+      - name: Build and package
+        shell: pwsh
+        run: .\scripts\build.ps1 -FfmpegDir $env:FFMPEG_DIR -Package
+
+      - name: GUI smoke test on clean runner
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist\H264toAVI-win64\H264toAVI.exe').Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+          if (-not $process.WaitForExit(30000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'The GUI smoke test did not exit within 30 seconds.'
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "The GUI smoke test failed with exit code $($process.ExitCode)."
+          }
+          Get-Content "$env:LOCALAPPDATA\H264toAVI\logs\app.log" -Tail 50
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $dist = Resolve-Path 'dist\H264toAVI-win64'
+          Get-ChildItem $dist -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            "$hash  $($_.Name)"
+          } | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: H264toAVI-win64
+          path: dist/H264toAVI-win64
+          if-no-files-found: error

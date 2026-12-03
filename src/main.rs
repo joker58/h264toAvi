@@ -17,15 +17,13 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use h264_to_avi::i18n::Language;
+use h264_to_avi::logging;
 use h264_to_avi::ui;
 
 fn main() -> eframe::Result<()> {
-    // FFmpeg reports diagnostics through `log`. Without a logger those messages
-    // are lost. Release builds have no console, so keep warnings by default;
-    // set RUST_LOG=debug and run from a terminal when deeper logs are needed.
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
-        .format_timestamp_millis()
-        .try_init();
+    let log_path = logging::init();
+    logging::install_panic_hook();
+    log::info!("H.264 to AVI {} starting", env!("CARGO_PKG_VERSION"));
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -34,16 +32,23 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([640.0, 650.0])
             .with_resizable(true)
             .with_icon(make_icon()),
+        // WGPU uses DX12/WARP and works on clean VMs and remote desktops where
+        // OpenGL 3.3 is unavailable. Glow remains available as an escape hatch:
+        // set H264TOAVI_RENDERER=glow before launch.
+        renderer: renderer_from_env(),
         ..Default::default()
     };
 
     // Optional arguments:
     //   H264toAVI.exe "D:\video.mp4"
     //   H264toAVI.exe --lang de "D:\video.mp4"
+    //   H264toAVI.exe --smoke-test
     // The source path is useful for file associations; --lang selects the
-    // initial UI language (en, es, pt, ru, de).
+    // initial UI language (en, es, pt, ru, de). --smoke-test opens the GUI for
+    // a moment and exits, which the CI clean-VM job uses.
     let mut initial_input = None;
     let mut initial_language = Language::default();
+    let mut smoke_test = false;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let value = arg.to_string_lossy();
@@ -53,12 +58,15 @@ fn main() -> eframe::Result<()> {
             {
                 initial_language = language;
             }
+        } else if value == "--smoke-test" {
+            smoke_test = true;
         } else if !value.starts_with("--") && initial_input.is_none() {
             initial_input = Some(PathBuf::from(arg));
         }
     }
 
-    eframe::run_native(
+    let log_for_app = log_path.clone();
+    let result = eframe::run_native(
         "H.264 → AVI",
         native_options,
         Box::new(move |cc| {
@@ -66,9 +74,41 @@ fn main() -> eframe::Result<()> {
                 cc,
                 initial_input,
                 initial_language,
+                log_for_app,
+                smoke_test,
             )))
         }),
-    )
+    );
+
+    if let Err(error) = &result {
+        log::error!("eframe startup failed: {error}");
+        if !smoke_test {
+            let _ = rfd::MessageDialog::new()
+                .set_title("H.264 to AVI — startup error")
+                .set_level(rfd::MessageLevel::Error)
+                .set_description(format!(
+                    "The application could not start.\n\n{error}\n\nLog: {}",
+                    log_path.display()
+                ))
+                .show();
+        }
+    } else {
+        log::info!("application exited normally");
+    }
+    result
+}
+
+fn renderer_from_env() -> eframe::Renderer {
+    let requested = std::env::var("H264TOAVI_RENDERER")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if requested == "glow" {
+        log::info!("using OpenGL (glow) renderer from H264TOAVI_RENDERER");
+        eframe::Renderer::Glow
+    } else {
+        log::info!("using WGPU renderer");
+        eframe::Renderer::Wgpu
+    }
 }
 
 /// A simple window icon generated as RGBA (no external .ico file): a dark

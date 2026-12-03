@@ -4,6 +4,7 @@
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square)](#requirements)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
+[![Windows CI](https://github.com/joker58/h264toAvi/actions/workflows/windows-ci.yml/badge.svg)](https://github.com/joker58/h264toAvi/actions/workflows/windows-ci.yml)
 
 ![H.264 to AVI converter for Windows](docs/screenshot.png)
 
@@ -81,6 +82,8 @@ MIT-licensed.
 - CLI convenience: `H264toAVI.exe "D:\video.mp4"` pre-fills the source.
 - Clear localized errors for missing files, unsupported formats, missing encoders,
   copy-mode incompatibilities and filesystem failures.
+- Local diagnostic log plus a **Diagnostics** button that copies the log tail and
+  opens the log folder.
 
 > H.264 in AVI is not an official standard. The app applies compatibility
 > workarounds, but very old players may still refuse the result. MPEG-4 Part 2
@@ -99,6 +102,7 @@ The archive contains:
 
 - `H264toAVI.exe`
 - all seven required FFmpeg DLLs
+- Microsoft VC++ runtime DLLs (`vcruntime140.dll`, `vcruntime140_1.dll`)
 - README, FFmpeg license and third-party notices
 - SHA-256 manifest
 
@@ -353,6 +357,8 @@ avformat-63.dll
 avutil-61.dll
 swresample-7.dll
 swscale-10.dll
+vcruntime140.dll
+vcruntime140_1.dll
 ```
 
 If they are missing, Windows reports a DLL load error before `main()` runs.
@@ -409,9 +415,28 @@ version, original filename). Maintainers can sign it with
 [scripts/sign.ps1](scripts/sign.ps1) using a PFX or an installed certificate
 thumbprint.
 
-Public releases require a trusted OV/EV code-signing certificate; a self-signed
+Public releases require a trusted OV/EV code-signing certificate, or the
+[SignPath Foundation](https://signpath.org) OSS signing program. A self-signed
 certificate is useful only for testing the pipeline and will not satisfy
-SmartScreen. See [docs/SIGNING.md](docs/SIGNING.md) for details.
+SmartScreen.
+
+The project is prepared for a SignPath application: see the
+[code signing policy](CODE_SIGNING_POLICY.md), [privacy policy](PRIVACY.md),
+[security policy](SECURITY.md), [changelog](CHANGELOG.md) and
+[docs/SIGNING.md](docs/SIGNING.md).
+
+## Logs and diagnostics
+
+Release builds write a local log to:
+
+```text
+%LOCALAPPDATA%\H264toAVI\logs\app.log
+```
+
+The log records startup, FFmpeg diagnostics, conversion errors and panics. The
+**Diagnostics** button in the footer copies a system summary and the last part of
+the log to the clipboard, then opens the log location. No data is sent over the
+network.
 
 ## Build artifacts and releases
 
@@ -419,6 +444,12 @@ SmartScreen. See [docs/SIGNING.md](docs/SIGNING.md) for details.
 GitHub's per-file limit. Portable archives are distributed through
 [GitHub Releases](https://github.com/joker58/h264toAvi/releases). Each release
 includes a `.sha256` checksum file.
+
+The [Windows CI workflow](.github/workflows/windows-ci.yml) builds and tests on a
+clean `windows-latest` runner. FFmpeg is downloaded from a pinned URL and
+verified against a fixed SHA-256 before the build, so the release artifact is
+not tied to a local developer installation. The workflow also runs the GUI
+startup smoke test and uploads the portable build.
 
 The release workflow used for this repository:
 

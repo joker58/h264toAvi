@@ -24,7 +24,12 @@ eframe = { version = "=0.33.0", default-features = false, features = [
     "accesskit",
     "default_fonts",
     "glow",
+    "wgpu",
 ] }
+
+# eframe disables wgpu default features; enable the Windows DX12 backend
+# explicitly. DX12/WARP works on clean VMs and remote desktops without OpenGL 3.3.
+wgpu = { version = "=27.0.1", default-features = false, features = ["dx12", "wgsl"] }
 
 # Native Windows file dialogs (IFileOpenDialog / IFileSaveDialog).
 rfd = { version = "=0.15.4", default-features = false, features = ["common-controls-v6"] }
@@ -37,8 +42,8 @@ ez-ffmpeg = "=0.20.0"
 # and results travel to the UI through std::sync::mpsc.
 tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
 
-# FFmpeg/application logs (release builds have no console, but RUST_LOG works).
-env_logger = "=0.11.12"
+# FFmpeg/application logs. A small file logger writes to %LOCALAPPDATA%.
+log = "=0.4.35"
 
 [profile.release]
 opt-level = 3

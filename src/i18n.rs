@@ -115,6 +115,8 @@ pub struct Strings {
     pub audio_mp3_hint: &'static str,
     pub audio_pcm_hint: &'static str,
     pub source_required: &'static str,
+    pub diagnostics: &'static str,
+    pub diagnostics_hint: &'static str,
 }
 
 static ENGLISH: Strings = Strings {
@@ -173,6 +175,8 @@ static ENGLISH: Strings = Strings {
     audio_mp3_hint: "192 kbps stereo, 48 kHz.",
     audio_pcm_hint: "Lossless stereo, 48 kHz. The AVI will be several times larger.",
     source_required: "Select a source file and an output location first.",
+    diagnostics: "Diagnostics",
+    diagnostics_hint: "Copy diagnostics and open the log file",
 };
 
 static SPANISH: Strings = Strings {
@@ -231,6 +235,8 @@ static SPANISH: Strings = Strings {
     audio_mp3_hint: "Estéreo a 192 kbps, 48 kHz.",
     audio_pcm_hint: "Estéreo sin pérdidas, 48 kHz. El AVI será varias veces más grande.",
     source_required: "Seleccione primero un archivo de origen y un destino.",
+    diagnostics: "Diagnóstico",
+    diagnostics_hint: "Copiar el diagnóstico y abrir el archivo de registro",
 };
 
 static PORTUGUESE: Strings = Strings {
@@ -289,6 +295,8 @@ static PORTUGUESE: Strings = Strings {
     audio_mp3_hint: "Estéreo a 192 kbps, 48 kHz.",
     audio_pcm_hint: "Estéreo sem perdas, 48 kHz. O AVI será várias vezes maior.",
     source_required: "Selecione primeiro um arquivo de origem e um destino.",
+    diagnostics: "Diagnóstico",
+    diagnostics_hint: "Copiar o diagnóstico e abrir o arquivo de log",
 };
 
 static RUSSIAN: Strings = Strings {
@@ -347,6 +355,8 @@ static RUSSIAN: Strings = Strings {
     audio_mp3_hint: "Стерео 192 кбит/с, 48 кГц.",
     audio_pcm_hint: "Стерео без потерь, 48 кГц. AVI будет в несколько раз больше.",
     source_required: "Сначала выберите исходный файл и место сохранения.",
+    diagnostics: "Диагностика",
+    diagnostics_hint: "Скопировать диагностику и открыть лог-файл",
 };
 
 static GERMAN: Strings = Strings {
@@ -405,6 +415,8 @@ static GERMAN: Strings = Strings {
     audio_mp3_hint: "Stereo 192 kbit/s, 48 kHz.",
     audio_pcm_hint: "Verlustfreies Stereo, 48 kHz. Die AVI-Datei wird mehrere Male größer.",
     source_required: "Wählen Sie zuerst eine Quelldatei und ein Ziel.",
+    diagnostics: "Diagnose",
+    diagnostics_hint: "Diagnose kopieren und Protokolldatei öffnen",
 };
 
 /// Return the static string table for `language`.
