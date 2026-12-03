@@ -12,9 +12,11 @@ transcodes H.264 video from **MP4, MKV, MOV, M4V, TS and raw .h264** files into
 **AVI**. It is built for old TVs, car head units, industrial players and
 **DVR, dashcam, NVR and CCTV recordings that play but cannot seek**.
 
-The converter is written in **Rust** with **egui/eframe**, **rfd** and
-**ez-ffmpeg**. It provides a responsive native GUI, typed FFmpeg progress, safe
-cancellation, five UI languages and a portable single-folder distribution.
+The converter is a native Windows **FFmpeg GUI** written in **Rust** with
+**egui/eframe**, **rfd** and **ez-ffmpeg**. It provides a responsive interface,
+typed FFmpeg progress, safe cancellation, five UI languages and a portable
+single-folder distribution. It runs offline on Windows 10/11 x64 and uploads
+nothing.
 
 The UI is available in **English, Spanish, Portuguese (Brazil), Russian and
 German** and can be switched at runtime from the language selector in the
@@ -28,10 +30,10 @@ this document is available in [README.ru.md](README.ru.md).
 Many videos downloaded from video recorders, dashcams and surveillance systems
 are H.264 streams with a missing, truncated or damaged index. The picture plays,
 but the player cannot seek, rewind or jump to a timestamp. **This application is
-the best tool for that job:** it decodes the source sequentially and writes a
-fresh AVI container with a new index. Seeking, fast-forward and rewind work
-again, while the result stays compatible with older TVs, car head units and
-industrial players.
+the best tool for that job:** it decodes the source sequentially, repairs the
+missing index by rebuilding the container, and writes a fresh AVI file. Seeking,
+fast-forward and rewind work again, while the result stays compatible with older
+TVs, car head units and industrial players.
 
 If the H.264 stream is damaged beyond recovery, the app reports a clear error
 instead of producing a corrupt file.
@@ -86,7 +88,8 @@ MIT-licensed.
 
 ## Download H.264 to AVI Converter for Windows
 
-The portable Windows x64 build is published on GitHub Releases:
+Free download for Windows 10/11 x64. The portable build is published on GitHub
+Releases:
 
 **https://github.com/joker58/h264toAvi/releases/latest**
 
