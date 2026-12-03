@@ -128,10 +128,14 @@ jobs:
         shell: pwsh
         run: |
           $dist = Resolve-Path 'dist\H264toAVI-win64'
-          Get-ChildItem $dist -File | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-            "$hash  $($_.Name)"
-          } | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+          $sumFile = Join-Path $dist 'SHA256SUMS.txt'
+          $lines = Get-ChildItem $dist -File |
+            Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+            ForEach-Object {
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+              "$hash  $($_.Name)"
+            }
+          $lines | Set-Content $sumFile -Encoding ascii
 
       - name: Upload portable build
         uses: actions/upload-artifact@v4
