@@ -1,60 +1,68 @@
-# H.264 → AVI
+# H.264 to AVI Converter for Windows — MP4/MKV to AVI + DVR Seek Fix
 
-![H.264 to AVI converter](docs/screenshot.png)
+[![Download for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-2ea44f?style=for-the-badge)](https://github.com/joker58/h264toAvi/releases/latest)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square)](#requirements)
+[![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust)](#build-from-source)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
-A native Windows desktop application that transcodes H.264 video from
-MP4/MKV/MOV/TS into the legacy AVI container. Built with **Rust**, **egui/eframe**,
-**rfd** and **ez-ffmpeg**, with a responsive GUI, typed FFmpeg progress, safe
-cancellation and a portable single-folder distribution.
+![H.264 to AVI converter for Windows](docs/screenshot.png)
+
+**H.264 to AVI Converter for Windows** is a free, open-source desktop app that
+transcodes H.264 video from **MP4, MKV, MOV, M4V, TS and raw .h264** files into
+**AVI**. It is built for old TVs, car head units, industrial players and
+**DVR, dashcam, NVR and CCTV recordings that play but cannot seek**.
+
+The converter is written in **Rust** with **egui/eframe**, **rfd** and
+**ez-ffmpeg**. It provides a responsive native GUI, typed FFmpeg progress, safe
+cancellation, five UI languages and a portable single-folder distribution.
 
 The UI is available in **English, Spanish, Portuguese (Brazil), Russian and
 German** and can be switched at runtime from the language selector in the
 header. English is the default and primary language. A Russian translation of
 this document is available in [README.ru.md](README.ru.md).
 
-## Description
+## Why use this H.264 to AVI converter?
 
-### The best tool for DVR and dashcam H.264 videos with broken seeking
+### Fix DVR, dashcam, NVR and CCTV videos that will not seek
 
-Many files downloaded from video recorders, dashcams and CCTV systems are H.264
-streams with a missing, truncated or damaged index. The picture plays, but the
-player cannot seek, rewind or jump to a timestamp. **This application is the best
-tool for that job:** it rebuilds the container and its index by transcoding the
-video into AVI. Seeking, fast-forward and rewind work again, while the output
-stays compatible with older TVs, car head units and industrial players.
+Many videos downloaded from video recorders, dashcams and surveillance systems
+are H.264 streams with a missing, truncated or damaged index. The picture plays,
+but the player cannot seek, rewind or jump to a timestamp. **This application is
+the best tool for that job:** it decodes the source sequentially and writes a
+fresh AVI container with a new index. Seeking, fast-forward and rewind work
+again, while the result stays compatible with older TVs, car head units and
+industrial players.
 
-The source is decoded sequentially and written into a fresh AVI file, so the
-broken index of the original does not carry over. If the H.264 stream is damaged
-beyond recovery, the app reports a clear error instead of producing a corrupt
-file.
+If the H.264 stream is damaged beyond recovery, the app reports a clear error
+instead of producing a corrupt file.
 
-AVI is still required by some TVs, car head units, industrial systems and old
-media players, even though modern devices prefer MP4 or MKV. This project gives
-those devices a practical bridge: choose a source file, choose an output path,
-and let FFmpeg re-encode the video and audio into AVI-compatible streams.
+### Convert MP4 to AVI on Windows
 
-The application deliberately does more than rename a container. H.264 inside AVI
-is non-standard and needs an explicit `H264` FourCC, while AAC audio is poorly
-supported by AVI players. The converter therefore offers:
+Select an MP4 file, choose the output name and click **Convert**. The app maps
+the first video and audio streams and creates an AVI-compatible H.264 video
+stream with MP3 or PCM audio.
 
-- **H.264 (libx264)** with an AVI-compatible FourCC and no B-frames, or
-  **MPEG-4 Part 2** for maximum compatibility with old hardware;
-- **MP3** or **PCM** audio, always stereo 48 kHz;
-- three quality profiles, an optional source-bitrate cap, and an optional
-  **video stream copy** mode that avoids re-encoding entirely;
-- a temporary-file workflow so an existing output is never damaged by a failed
-  or cancelled job.
+### Convert MKV, MOV, TS, M4V and raw H.264 to AVI
 
-The GUI never calls FFmpeg on the UI thread and never parses FFmpeg stdout. Jobs
-run in `tokio::task::spawn_blocking`, progress is read from ez-ffmpeg's typed
-`ProgressHandle`, and events travel to the UI through `std::sync::mpsc`.
+The same workflow handles MKV, MOV, M4V, MPEG-TS, M2TS and raw `.h264`/`.264`
+files. This is useful when a TV, car stereo or legacy player only accepts AVI.
+
+### Maximum compatibility with old AVI players
+
+Use **H.264 (libx264)** with the `H264` FourCC and no B-frames, or switch to
+**MPEG-4 Part 2** for the widest compatibility with old hardware. Audio is
+encoded as MP3 or PCM at stereo 48 kHz, avoiding AVI-related AAC problems.
+
+### Free, portable and open source
+
+No installer, no command line, no FFmpeg CLI setup and no watermark. The portable
+archive contains the executable and all required FFmpeg DLLs. The source code is
+MIT-licensed.
 
 ## Features
 
-- Runtime interface language switch: **English**, **Español**, **Português**,
-  **Русский**, **Deutsch**.
-- Native Windows file dialogs (`rfd`) and drag-and-drop.
-- Source formats: MP4, MKV, MOV, M4V, H.264, TS, M2TS.
+- **H.264 to AVI**, **MP4 to AVI**, **MKV to AVI**, MOV/TS/M4V to AVI conversion.
+- Best-in-class workflow for **DVR/dashcam H.264 files with broken seeking**.
 - Video: H.264 (libx264) or MPEG-4 Part 2 (mpeg4).
 - Audio: MP3 (192 kbps) or PCM 16-bit, stereo 48 kHz.
 - Quality profiles:
@@ -65,18 +73,18 @@ run in `tokio::task::spawn_blocking`, progress is read from ez-ffmpeg's typed
   If the container reports no bitrate, it is estimated from file size and duration.
 - **Copy video without re-encoding**: the stream is packet-copied, `h264_mp4toannexb`
   is applied for MP4/MKV/MOV sources, and audio is still converted to MP3/PCM.
-- Live percentage, media time, speed and fps (when available).
+- Runtime UI languages: **English**, **Español**, **Português**, **Русский**, **Deutsch**.
+- Native Windows file dialogs, drag-and-drop and responsive progress.
 - Cancel with the button or `Esc`; the incomplete temporary file is deleted.
-- Start with `Ctrl+Enter` or `F5`.
 - CLI convenience: `H264toAVI.exe "D:\video.mp4"` pre-fills the source.
-- Clear English errors for missing files, unsupported formats, missing encoders,
+- Clear localized errors for missing files, unsupported formats, missing encoders,
   copy-mode incompatibilities and filesystem failures.
 
 > H.264 in AVI is not an official standard. The app applies compatibility
 > workarounds, but very old players may still refuse the result. MPEG-4 Part 2
 > is the safer choice for such devices.
 
-## Download
+## Download H.264 to AVI Converter for Windows
 
 The portable Windows x64 build is published on GitHub Releases:
 
@@ -120,6 +128,59 @@ H264toAVI.exe --lang de "D:\video.mp4"
 
 Language codes: `en`, `es`, `pt`, `ru`, `de`.
 
+## Frequently asked questions
+
+### How do I convert MP4 to AVI on Windows?
+
+Download the portable build, open `H264toAVI.exe`, select the MP4 file, choose
+the output `.avi` name and click **Convert**. The default settings produce an
+AVI with H.264 video and MP3 audio.
+
+### How do I fix an H.264 video that will not seek?
+
+Open the DVR or dashcam file in this converter and create a new AVI. The video is
+decoded sequentially and written into a fresh container with a new index, so
+seeking, rewind and timestamp jumps work again. This is the main reason the
+project exists.
+
+### Can I convert MKV to AVI with this app?
+
+Yes. MKV, MP4, MOV, M4V, TS, M2TS and raw `.h264` files are supported inputs.
+
+### Is this a free H.264 to AVI converter for Windows?
+
+Yes. The application is free and open source under the MIT license. There is no
+installer, subscription, watermark or upload to a cloud service.
+
+### Does it work with DVR, dashcam, NVR and CCTV footage?
+
+Yes, provided the H.264 stream itself is readable. These devices often produce
+files with damaged indexes; rebuilding the index in an AVI is exactly what this
+tool is designed for. If the video data is unrecoverable, the app reports an
+error instead of writing a corrupt file.
+
+### Why is the AVI larger than the source video?
+
+The default profile is quality-based (CRF 23), not size-based. Enable
+**Limit bitrate to source** to keep the output near the source bitrate, choose
+**Compact**, or use **Copy video without re-encoding** for a size close to the
+original.
+
+### Can I convert H.264 to AVI without re-encoding?
+
+Yes. Enable **Copy video without re-encoding**. The video stream is copied and
+audio is converted to MP3 or PCM. This is fast and keeps the original size, but
+H.264 in AVI may not open in very old players.
+
+### Which AVI codec should I use for an old TV or car head unit?
+
+Try **MPEG-4 Part 2** with MP3 audio first. If the device supports H.264 in AVI,
+use **H.264 (libx264)** for better quality at the same file size.
+
+**Popular search terms:** H.264 to AVI converter, MP4 to AVI converter Windows,
+MKV to AVI, convert H.264 to AVI, DVR H.264 no seeking, dashcam video seeking
+fix, AVI converter for old TV, H.264 to AVI FFmpeg.
+
 ## Interface language
 
 Use the selector in the top-right corner to switch the interface at runtime:
@@ -136,11 +197,11 @@ current session.
 
 | Español | Português |
 |---|---|
-| ![Spanish interface](docs/screenshot-es.png) | ![Portuguese interface](docs/screenshot-pt.png) |
+| ![Spanish H.264 to AVI converter interface](docs/screenshot-es.png) | ![Portuguese H.264 to AVI converter interface](docs/screenshot-pt.png) |
 
 | Русский | Deutsch |
 |---|---|
-| ![Russian interface](docs/screenshot-ru.png) | ![German interface](docs/screenshot-de.png) |
+| ![Russian H.264 to AVI converter interface](docs/screenshot-ru.png) | ![German H.264 to AVI converter interface](docs/screenshot-de.png) |
 
 Translations live in `src/i18n.rs`; error localization lives in `src/error.rs`.
 To add another language, add a variant to `Language`, a `Strings` table and the
