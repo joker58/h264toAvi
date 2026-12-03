@@ -71,9 +71,15 @@ A new OV certificate does not give instant SmartScreen reputation. Reputation is
 built over time; an EV certificate may shorten the process. Submit the signed
 release for malware scanning and keep the binary hash stable.
 
-## Current development status
+## Current release status
 
 A local self-signed certificate was used to validate the signing pipeline and
-the version/icon resources. The published GitHub release must remain unsigned
-until a trusted certificate is available; shipping a self-signed binary as a
-production release would still show an unknown publisher.
+the version/icon resources. The published **0.6.0** release is unsigned while
+the SignPath Foundation application is pending. It is accompanied by a SHA-256
+checksum and a SmartScreen warning. Shipping the self-signed development binary
+as a production release would still show an unknown publisher, so it is not
+published.
+
+After SignPath approval, the 0.6.0 source will be rebuilt and signed through
+SignPath, and the unsigned asset will be replaced or superseded by a signed
+release.

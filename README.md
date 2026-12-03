@@ -96,7 +96,13 @@ Releases:
 
 **https://github.com/joker58/h264toAvi/releases/latest**
 
-Current release: **0.5.0** with English, Spanish, Portuguese, Russian and German UI.
+Current release: **0.6.0** with the clean-Windows startup fix, logging and
+diagnostics.
+
+> **v0.6.0 is unsigned while the SignPath Foundation application is pending.**
+> Windows SmartScreen may show “Unknown publisher”; choose **More info → Run
+> anyway** only after verifying the SHA-256 checksum. The source code and
+> reproducible CI build are public.
 
 The archive contains:
 
@@ -418,7 +424,8 @@ thumbprint.
 Public releases require a trusted OV/EV code-signing certificate, or the
 [SignPath Foundation](https://signpath.org) OSS signing program. A self-signed
 certificate is useful only for testing the pipeline and will not satisfy
-SmartScreen.
+SmartScreen. Release 0.6.0 is published unsigned while the SignPath application
+is pending; later releases will be signed through SignPath.
 
 The project is prepared for a SignPath application: see the
 [code signing policy](CODE_SIGNING_POLICY.md), [privacy policy](PRIVACY.md),
