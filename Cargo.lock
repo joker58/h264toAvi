@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "h264-to-avi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "eframe",
  "ez-ffmpeg",

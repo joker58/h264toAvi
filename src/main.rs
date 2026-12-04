@@ -28,8 +28,8 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("H.264 → AVI")
-            .with_inner_size([720.0, 720.0])
-            .with_min_inner_size([640.0, 650.0])
+            .with_inner_size([720.0, 820.0])
+            .with_min_inner_size([640.0, 760.0])
             .with_resizable(true)
             .with_icon(make_icon()),
         // WGPU uses DX12/WARP and works on clean VMs and remote desktops where

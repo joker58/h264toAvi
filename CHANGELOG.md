@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 — 2026-12-04
+
+### Added
+
+- Optional hardware H.264 encoding: NVIDIA NVENC, Intel Quick Sync and AMD AMF.
+  CPU (libx264) remains the default. NVENC uses CQ, QSV global quality and AMF
+  CQP, all with B-frames disabled for AVI compatibility.
+- Info button with version, license, project link and GitHub account link.
+- GitHub link in the title bar.
+
+### Fixed
+
+- Hardware encoders receive NV12 frames; this fixes QSV initialization failures.
+
+### Notes
+
+- GPU acceleration applies only to H.264 re-encoding, not MPEG-4 Part 2 or
+  stream-copy mode.
+- A compatible GPU and driver are required; if hardware encoding fails, switch
+  back to CPU.
+
 ## 0.6.0 — 2026-12-03
 
 ### Fixed

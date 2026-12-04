@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use h264_to_avi::converter::{
-    AudioCodec, ConversionRunner, Event, Job, QualityProfile, VideoCodec,
+    AudioCodec, ConversionRunner, Event, HardwareAcceleration, Job, QualityProfile, VideoCodec,
 };
 
 struct Fixture {
@@ -100,9 +100,19 @@ fn make_fixture() -> Option<Fixture> {
 }
 
 fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
-    let output = fixture.dir.join(match video {
-        VideoCodec::H264 => "result h264.avi",
-        VideoCodec::Mpeg4 => "result mpeg4.avi",
+    convert_with_hardware(fixture, video, audio, HardwareAcceleration::Cpu)
+}
+
+fn convert_with_hardware(
+    fixture: &Fixture,
+    video: VideoCodec,
+    audio: AudioCodec,
+    hardware: HardwareAcceleration,
+) -> PathBuf {
+    let output = fixture.dir.join(match (video, hardware) {
+        (VideoCodec::H264, HardwareAcceleration::Cpu) => "result h264.avi",
+        (VideoCodec::Mpeg4, _) => "result mpeg4.avi",
+        (VideoCodec::H264, _) => "result h264 gpu.avi",
     });
 
     let mut runner = ConversionRunner::new().expect("Tokio runtime");
@@ -113,6 +123,7 @@ fn convert(fixture: &Fixture, video: VideoCodec, audio: AudioCodec) -> PathBuf {
             video,
             audio,
             quality: QualityProfile::Balanced,
+            hardware,
             limit_bitrate: true,
             copy_video: false,
         })
@@ -221,6 +232,40 @@ fn h264_mp3_in_avi() {
         probe(&ascii, "", "format=format_name"),
         "avi",
         "container should be AVI"
+    );
+    decode_check(&ascii);
+}
+
+#[test]
+#[ignore = "requires Intel Quick Sync hardware and driver"]
+fn qsv_h264_mp3_in_avi() {
+    let Some(fixture) = make_fixture() else {
+        return;
+    };
+    let output = convert_with_hardware(
+        &fixture,
+        VideoCodec::H264,
+        AudioCodec::Mp3,
+        HardwareAcceleration::Qsv,
+    );
+
+    assert!(output.exists(), "QSV output AVI was not created");
+    let ascii = fixture.dir.join("probe_qsv.avi");
+    std::fs::copy(&output, &ascii).unwrap();
+    assert_eq!(
+        probe(&ascii, "v:0", "stream=codec_name"),
+        "h264",
+        "QSV video codec should be H.264"
+    );
+    assert_eq!(
+        probe(&ascii, "a:0", "stream=codec_name"),
+        "mp3",
+        "QSV audio codec should be MP3"
+    );
+    assert_eq!(
+        probe(&ascii, "", "format=format_name"),
+        "avi",
+        "QSV container should be AVI"
     );
     decode_check(&ascii);
 }

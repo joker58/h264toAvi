@@ -67,9 +67,9 @@ impl VideoCodec {
         }
     }
 
-    fn encoder(self) -> &'static str {
+    fn encoder(self, hardware: HardwareAcceleration) -> &'static str {
         match self {
-            Self::H264 => "libx264",
+            Self::H264 => hardware.encoder_name().unwrap_or("libx264"),
             Self::Mpeg4 => "mpeg4",
         }
     }
@@ -79,6 +79,45 @@ impl VideoCodec {
             Self::H264 => "H264",
             Self::Mpeg4 => "XVID",
         }
+    }
+}
+
+/// Optional hardware H.264 encoder. CPU (libx264) is the default because it is
+/// always available and behaves consistently on every Windows machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HardwareAcceleration {
+    /// Software encoding with libx264.
+    #[default]
+    Cpu,
+    /// NVIDIA NVENC (`h264_nvenc`).
+    Nvenc,
+    /// Intel Quick Sync Video (`h264_qsv`).
+    Qsv,
+    /// AMD AMF (`h264_amf`).
+    Amf,
+}
+
+impl HardwareAcceleration {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU (software)",
+            Self::Nvenc => "NVIDIA NVENC",
+            Self::Qsv => "Intel Quick Sync",
+            Self::Amf => "AMD AMF",
+        }
+    }
+
+    pub fn encoder_name(self) -> Option<&'static str> {
+        match self {
+            Self::Cpu => None,
+            Self::Nvenc => Some("h264_nvenc"),
+            Self::Qsv => Some("h264_qsv"),
+            Self::Amf => Some("h264_amf"),
+        }
+    }
+
+    pub fn is_gpu(self) -> bool {
+        self != Self::Cpu
     }
 }
 
@@ -161,6 +200,30 @@ impl QualityProfile {
             Self::High => 3,
         }
     }
+
+    fn nvenc_preset(self) -> &'static str {
+        match self {
+            Self::Compact => "p2",
+            Self::Balanced => "p4",
+            Self::High => "p6",
+        }
+    }
+
+    fn qsv_preset(self) -> &'static str {
+        match self {
+            Self::Compact => "fast",
+            Self::Balanced => "medium",
+            Self::High => "slow",
+        }
+    }
+
+    fn amf_quality(self) -> &'static str {
+        match self {
+            Self::Compact => "speed",
+            Self::Balanced => "balanced",
+            Self::High => "quality",
+        }
+    }
 }
 
 /// One conversion job. Paths stay `PathBuf` rather than strings so Windows
@@ -172,6 +235,8 @@ pub struct Job {
     pub video: VideoCodec,
     pub audio: AudioCodec,
     pub quality: QualityProfile,
+    /// Hardware H.264 encoder. Ignored for MPEG-4 and stream-copy mode.
+    pub hardware: HardwareAcceleration,
     /// Do not let the video bitrate exceed the source bitrate by more than 10%.
     pub limit_bitrate: bool,
     /// Do not re-encode video; only change the container and audio.
@@ -412,11 +477,19 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
     let duration_us = get_duration_us(input.clone()).unwrap_or(0);
     let total = (duration_us > 0).then(|| Duration::from_micros(duration_us as u64));
 
+    // Hardware acceleration applies only to H.264 re-encoding. MPEG-4 Part 2
+    // and stream copy always use the software path.
+    let hardware = if job.video == VideoCodec::H264 && !job.copy_video {
+        job.hardware
+    } else {
+        HardwareAcceleration::Cpu
+    };
+
     // Check encoders up front so the error is clear instead of a bare
     // "Unknown encoder 'libx264'" from libavcodec. Copy mode needs no video
     // encoder at all.
     if !job.copy_video {
-        ensure_encoder(job.video.encoder())?;
+        ensure_encoder(job.video.encoder(hardware))?;
     }
     if has_audio {
         ensure_encoder(job.audio.encoder())?;
@@ -467,22 +540,20 @@ fn run_job(job: Job, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<JobSu
             output_cfg = output_cfg.set_video_bsf("h264_mp4toannexb");
         }
     } else {
+        // Hardware encoders need NV12 input; software encoding uses the
+        // broadly compatible yuv420p path.
+        let pixel_format = if hardware.is_gpu() { "nv12" } else { "yuv420p" };
         output_cfg = output_cfg
-            .set_video_codec(job.video.encoder())
+            .set_video_codec(job.video.encoder(hardware))
             .set_video_codec_tag(job.video.avi_tag())
-            .set_pix_fmt("yuv420p")
+            .set_pix_fmt(pixel_format)
             // Video plus the first audio stream, if present. Subtitles and
             // extra tracks are not carried into AVI.
             .add_stream_map("0:v:0");
 
-        // Encoder presets differ by codec.
+        // Encoder presets differ by codec and hardware vendor.
         output_cfg = match job.video {
-            VideoCodec::H264 => output_cfg
-                .set_video_codec_opt("preset", "medium")
-                .set_video_codec_opt("crf", job.quality.crf())
-                // Not every old player handles B-frames in AVI. Disable them
-                // for compatibility; the file grows only slightly.
-                .set_video_codec_opt("bf", "0"),
+            VideoCodec::H264 => configure_h264_encoder(output_cfg, job.quality, hardware),
             VideoCodec::Mpeg4 => output_cfg.set_video_qscale(job.quality.mpeg4_qscale()),
         };
 
@@ -675,6 +746,42 @@ fn absolutize(path: &Path, cwd: &Path) -> PathBuf {
         path.to_path_buf()
     } else {
         cwd.join(path)
+    }
+}
+
+/// Applies the quality preset for a software or hardware H.264 encoder.
+///
+/// Hardware encoders do not use libx264's `crf` option. Each vendor has its own
+/// constant-quality control: NVENC `cq`, QSV `global_quality`, AMF `qp_*`.
+fn configure_h264_encoder(
+    output: Output,
+    quality: QualityProfile,
+    hardware: HardwareAcceleration,
+) -> Output {
+    match hardware {
+        HardwareAcceleration::Cpu => output
+            .set_video_codec_opt("preset", "medium")
+            .set_video_codec_opt("crf", quality.crf())
+            // Not every old player handles B-frames in AVI. Disable them for
+            // compatibility; the file grows only slightly.
+            .set_video_codec_opt("bf", "0"),
+        HardwareAcceleration::Nvenc => output
+            .set_video_codec_opt("preset", quality.nvenc_preset())
+            .set_video_codec_opt("rc", "vbr")
+            .set_video_codec_opt("cq", quality.crf())
+            // CQ mode needs an explicit zero target bitrate.
+            .set_video_bitrate("0")
+            .set_video_codec_opt("bf", "0"),
+        HardwareAcceleration::Qsv => output
+            .set_video_codec_opt("preset", quality.qsv_preset())
+            .set_video_codec_opt("global_quality", quality.crf())
+            .set_video_codec_opt("bf", "0"),
+        HardwareAcceleration::Amf => output
+            .set_video_codec_opt("quality", quality.amf_quality())
+            .set_video_codec_opt("rc", "cqp")
+            .set_video_codec_opt("qp_i", quality.crf())
+            .set_video_codec_opt("qp_p", quality.crf())
+            .set_video_codec_opt("bf", "0"),
     }
 }
 

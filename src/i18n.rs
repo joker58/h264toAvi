@@ -117,6 +117,13 @@ pub struct Strings {
     pub source_required: &'static str,
     pub diagnostics: &'static str,
     pub diagnostics_hint: &'static str,
+    pub gpu_acceleration: &'static str,
+    pub gpu_hint: &'static str,
+    pub gpu_disabled_hint: &'static str,
+    pub about: &'static str,
+    pub about_description: &'static str,
+    pub close: &'static str,
+    pub version_label: &'static str,
 }
 
 static ENGLISH: Strings = Strings {
@@ -177,6 +184,13 @@ static ENGLISH: Strings = Strings {
     source_required: "Select a source file and an output location first.",
     diagnostics: "Diagnostics",
     diagnostics_hint: "Copy diagnostics and open the log file",
+    gpu_acceleration: "GPU acceleration",
+    gpu_hint: "Optional hardware H.264 encoding. Requires a compatible GPU and driver; switch to CPU if it fails.",
+    gpu_disabled_hint: "Available only for H.264 re-encoding (not copy mode).",
+    about: "About",
+    about_description: "H.264 to AVI converter for Windows. Rebuilds the AVI index to restore seeking in DVR and dashcam recordings.",
+    close: "Close",
+    version_label: "Version",
 };
 
 static SPANISH: Strings = Strings {
@@ -237,6 +251,13 @@ static SPANISH: Strings = Strings {
     source_required: "Seleccione primero un archivo de origen y un destino.",
     diagnostics: "Diagnóstico",
     diagnostics_hint: "Copiar el diagnóstico y abrir el archivo de registro",
+    gpu_acceleration: "Aceleración por GPU",
+    gpu_hint: "Codificación H.264 por hardware opcional. Requiere una GPU y un controlador compatibles; use CPU si falla.",
+    gpu_disabled_hint: "Disponible solo para recodificación H.264 (no en modo copia).",
+    about: "Acerca de",
+    about_description: "Conversor de H.264 a AVI para Windows. Reconstruye el índice AVI para restaurar la búsqueda en grabaciones de DVR y dashcam.",
+    close: "Cerrar",
+    version_label: "Versión",
 };
 
 static PORTUGUESE: Strings = Strings {
@@ -297,6 +318,13 @@ static PORTUGUESE: Strings = Strings {
     source_required: "Selecione primeiro um arquivo de origem e um destino.",
     diagnostics: "Diagnóstico",
     diagnostics_hint: "Copiar o diagnóstico e abrir o arquivo de log",
+    gpu_acceleration: "Aceleração por GPU",
+    gpu_hint: "Codificação H.264 por hardware opcional. Requer uma GPU e driver compatíveis; use CPU se falhar.",
+    gpu_disabled_hint: "Disponível apenas para recodificação H.264 (não no modo cópia).",
+    about: "Sobre",
+    about_description: "Conversor de H.264 para AVI para Windows. Reconstrói o índice AVI para restaurar a busca em gravações de DVR e dashcam.",
+    close: "Fechar",
+    version_label: "Versão",
 };
 
 static RUSSIAN: Strings = Strings {
@@ -357,6 +385,13 @@ static RUSSIAN: Strings = Strings {
     source_required: "Сначала выберите исходный файл и место сохранения.",
     diagnostics: "Диагностика",
     diagnostics_hint: "Скопировать диагностику и открыть лог-файл",
+    gpu_acceleration: "Ускорение GPU",
+    gpu_hint: "Опциональное аппаратное кодирование H.264. Нужны совместимая видеокарта и драйвер; при ошибке выберите CPU.",
+    gpu_disabled_hint: "Доступно только для перекодирования H.264 (не в режиме копирования).",
+    about: "О программе",
+    about_description: "Конвертер H.264 в AVI для Windows. Пересобирает индекс AVI, чтобы восстановить перемотку записей DVR и видеорегистраторов.",
+    close: "Закрыть",
+    version_label: "Версия",
 };
 
 static GERMAN: Strings = Strings {
@@ -417,6 +452,13 @@ static GERMAN: Strings = Strings {
     source_required: "Wählen Sie zuerst eine Quelldatei und ein Ziel.",
     diagnostics: "Diagnose",
     diagnostics_hint: "Diagnose kopieren und Protokolldatei öffnen",
+    gpu_acceleration: "GPU-Beschleunigung",
+    gpu_hint: "Optionales Hardware-H.264-Encoding. Erfordert eine kompatible GPU und einen Treiber; bei Fehlern CPU wählen.",
+    gpu_disabled_hint: "Nur für H.264-Neukodierung verfügbar (nicht im Kopiermodus).",
+    about: "Info",
+    about_description: "H.264-zu-AVI-Konverter für Windows. Baut den AVI-Index neu auf, damit die Suche in DVR- und Dashcam-Aufnahmen wieder funktioniert.",
+    close: "Schließen",
+    version_label: "Version",
 };
 
 /// Return the static string table for `language`.

@@ -74,7 +74,7 @@ release for malware scanning and keep the binary hash stable.
 ## Current release status
 
 A local self-signed certificate was used to validate the signing pipeline and
-the version/icon resources. The published **0.6.0** release is unsigned while
+the version/icon resources. The published **0.7.0** release is unsigned while
 the SignPath Foundation application is pending. It is accompanied by a SHA-256
 checksum and a SmartScreen warning. Shipping the self-signed development binary
 as a production release would still show an unknown publisher, so it is not

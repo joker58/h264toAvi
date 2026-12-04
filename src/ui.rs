@@ -12,7 +12,7 @@ use eframe::egui::{self, Align, Color32, FontFamily, FontId, Layout, RichText, T
 use rfd::FileDialog;
 
 use crate::converter::{
-    AudioCodec, ConversionRunner, Event, Job, ProgressInfo, QualityProfile,
+    AudioCodec, ConversionRunner, Event, HardwareAcceleration, Job, ProgressInfo, QualityProfile,
     SUPPORTED_INPUT_EXTENSIONS, Stage, VideoCodec,
 };
 use crate::error::AppError;
@@ -27,6 +27,8 @@ const MUTED: Color32 = Color32::from_rgb(160, 166, 176);
 const PANEL: Color32 = Color32::from_rgb(24, 27, 33);
 const PANEL_2: Color32 = Color32::from_rgb(31, 35, 43);
 const WARN_BG: Color32 = Color32::from_rgb(53, 43, 24);
+const GITHUB_ACCOUNT_URL: &str = "https://github.com/joker58";
+const GITHUB_REPO_URL: &str = "https://github.com/joker58/h264toAvi";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UiState {
@@ -54,6 +56,7 @@ pub struct ConverterApp {
     video: VideoCodec,
     audio: AudioCodec,
     quality: QualityProfile,
+    hardware: HardwareAcceleration,
     limit_bitrate: bool,
     copy_video: bool,
     language: Language,
@@ -71,6 +74,7 @@ pub struct ConverterApp {
     log_path: PathBuf,
     smoke_test: bool,
     started: Instant,
+    show_about: bool,
 }
 
 impl ConverterApp {
@@ -96,6 +100,7 @@ impl ConverterApp {
             video: VideoCodec::default(),
             audio: AudioCodec::default(),
             quality: QualityProfile::default(),
+            hardware: HardwareAcceleration::default(),
             limit_bitrate: true,
             copy_video: false,
             language: initial_language,
@@ -113,6 +118,7 @@ impl ConverterApp {
             log_path,
             smoke_test,
             started: Instant::now(),
+            show_about: false,
         };
 
         if let Some(path) = initial_input {
@@ -353,6 +359,11 @@ impl ConverterApp {
             video: self.video,
             audio: self.audio,
             quality: self.quality,
+            hardware: if self.video == VideoCodec::H264 {
+                self.hardware
+            } else {
+                HardwareAcceleration::Cpu
+            },
             limit_bitrate: self.limit_bitrate,
             copy_video: self.copy_video,
         };
@@ -418,6 +429,7 @@ impl ConverterApp {
                 ui.label(RichText::new(s.subtitle).size(13.0).color(MUTED));
             });
 
+            let mut open_about = false;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("language_selector")
                     .width(125.0)
@@ -431,7 +443,22 @@ impl ConverterApp {
                             );
                         }
                     });
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("ℹ").size(17.0))
+                            .min_size(egui::vec2(30.0, 25.0)),
+                    )
+                    .on_hover_text(s.about)
+                    .clicked()
+                {
+                    open_about = true;
+                }
+                ui.hyperlink_to("GitHub", GITHUB_REPO_URL)
+                    .on_hover_text(GITHUB_REPO_URL);
             });
+            if open_about {
+                self.show_about = true;
+            }
         });
         ui.add_space(8.0);
     }
@@ -536,6 +563,33 @@ impl ConverterApp {
                     });
                 });
             });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(s.gpu_acceleration).strong());
+                let gpu_enabled = !self.copy_video && self.video == VideoCodec::H264;
+                ui.add_enabled_ui(gpu_enabled, |ui| {
+                    egui::ComboBox::from_id_salt("hardware_acceleration")
+                        .width(205.0)
+                        .selected_text(self.hardware.label())
+                        .show_ui(ui, |ui| {
+                            for hardware in [
+                                HardwareAcceleration::Cpu,
+                                HardwareAcceleration::Nvenc,
+                                HardwareAcceleration::Qsv,
+                                HardwareAcceleration::Amf,
+                            ] {
+                                ui.selectable_value(&mut self.hardware, hardware, hardware.label());
+                            }
+                        });
+                });
+            });
+            let gpu_hint = if !self.copy_video && self.video == VideoCodec::H264 {
+                s.gpu_hint
+            } else {
+                s.gpu_disabled_hint
+            };
+            ui.add(egui::Label::new(RichText::new(gpu_hint).size(11.5).color(MUTED)).wrap());
 
             ui.add_space(2.0);
             ui.horizontal(|ui| {
@@ -686,6 +740,49 @@ impl ConverterApp {
         });
     }
 
+    fn show_about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        let s = strings(self.language);
+        let mut open = self.show_about;
+        let mut close_requested = false;
+        egui::Window::new(format!("H.264 → AVI · {}", s.about))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(440.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("H.264 → AVI")
+                        .size(23.0)
+                        .strong()
+                        .color(Color32::from_rgb(240, 242, 245)),
+                );
+                ui.label(
+                    RichText::new(format!("{} {}", s.version_label, env!("CARGO_PKG_VERSION")))
+                        .size(12.5)
+                        .color(MUTED),
+                );
+                ui.add_space(8.0);
+                ui.label(RichText::new(s.about_description).size(13.0).color(MUTED));
+                ui.add_space(8.0);
+                ui.hyperlink_to("Project on GitHub", GITHUB_REPO_URL);
+                ui.hyperlink_to("GitHub: @joker58", GITHUB_ACCOUNT_URL);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("MIT License · FFmpeg 9.1 shared")
+                        .size(11.5)
+                        .color(MUTED),
+                );
+                ui.add_space(10.0);
+                if ui.button(s.close).clicked() {
+                    close_requested = true;
+                }
+            });
+        self.show_about = open && !close_requested;
+    }
+
     fn show_footer(&self, ui: &mut egui::Ui) {
         let s = strings(self.language);
         let log_path = self.log_path.clone();
@@ -788,6 +885,8 @@ impl eframe::App for ConverterApp {
                 ui.add_space(8.0);
                 self.show_footer(ui);
             });
+
+        self.show_about_window(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
